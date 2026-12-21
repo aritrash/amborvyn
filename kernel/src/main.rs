@@ -1,13 +1,59 @@
+/*
+ *   Welcome, fellow unfortunate dev. If you're reading this, it
+ *   probably means that you have either been hired to maintain
+ *   this kernel, or you are trying to understand it for your own
+ *   amusement. If its the former, good luck. If you're the latter,
+ *   better stop here, and maybe go back to having a life, or see a
+ *   therapist. Or if that doesn't work, look for the Linux kernel
+ *   source code - its free.
+ *
+ *   I am Aritrash, and I am that masochist that spent his time writing
+ *   this kernel, instead of having a life. This is a mobile OS that I am
+ *   trying to write, not for fun but just because I want to get away
+ *   from some of the things that have happened in my personal life, and
+ *   it seems better to be busy in something than have twisted thoughts
+ *   in the head.
+ *
+ *   I am not an expert in Rust, aarch64 assembly or anything used in
+ *   this codebase. Though I do have some experience in programming and
+ *   kernels, I do not claim to be an expert and my codebase is bug free.
+ *
+ *   I just think that its better to write an operating system than to
+ *   think I'd feel better dead.
+ */
+
+// Freestanding attributes - DO NOT TOUCH
 #![no_std]
 #![no_main]
 
+/*
+ *   Modules inside kernel/src which are necessary for the
+ *   kernel to function properly. Rust being the mindfuc*k and
+ *   a half it is, omitting even one of these will print a mile
+ *   and a half long error list.
+ */
+
 mod arch;
 mod graphics;
+mod drivers;
+
+/*
+ *   Typically this kernel doesn't depend much on standard
+ *   library, but we do need this one for the assembly code
+ *   to be included.
+ */
 
 use core::arch::global_asm;
 
+/*
+ *   This is the path to the boot assembly code for the
+ *   kernel. If you are drunk, high or a masochist, you can change
+ *   the path. But if you are sane, DO NOT TOUCH THIS.
+ */
+
 global_asm!(include_str!("../../boot/aarch64/boot.S"));
 
+// UART base address and register offsets for PL011 UART
 const UART_BASE: usize = 0x0900_0000;
 const UART_DR: usize = 0x00;
 const UART_FR: usize = 0x18;
@@ -16,12 +62,17 @@ const UART_FBRD: usize = 0x28;
 const UART_LCR_H: usize = 0x2C;
 const UART_CR: usize = 0x30;
 
+// UART helper functions
 unsafe fn uart_write(offset: usize, value: u32) {
-    unsafe { core::ptr::write_volatile((UART_BASE + offset) as *mut u32, value); }
+    unsafe {
+        core::ptr::write_volatile((UART_BASE + offset) as *mut u32, value);
+    }
 }
 
 unsafe fn uart_read(offset: usize) -> u32 {
-    unsafe { core::ptr::read_volatile((UART_BASE + offset) as *const u32) }
+    unsafe {
+        core::ptr::read_volatile((UART_BASE + offset) as *const u32)
+    }
 }
 
 fn uart_init() {
@@ -46,14 +97,33 @@ pub(crate) fn uart_puts(message: &str) {
         if character == b'\n' {
             uart_putc(b'\r');
         }
+
         uart_putc(character);
+    }
+}
+
+pub(crate) fn uart_put_hex(value: u64) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+
+    uart_puts("0x");
+
+    for shift in (0..16).rev() {
+        uart_putc(HEX[((value >> (shift * 4)) & 0xF) as usize]);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_main() -> ! {
+    /*
+     *   This is the entry point for the Rust kernel. It is called
+     *   from the assembly boot code after the CPU has been
+     *   initialized and the stack has been set up.
+     */
+
+    // Initialize the UART for serial output
     uart_init();
 
+    // Kernel banner and status messages
     uart_puts("\n");
     uart_puts("====================================\n");
     uart_puts("             .amborvyn\n");
@@ -67,22 +137,275 @@ pub extern "C" fn rust_main() -> ! {
     uart_puts("KERNEL STATUS: RUNNING\n");
     uart_puts("Welcome to .amborvyn.\n");
 
-    //unsafe { core::arch::asm!("brk #0", options(nomem, nostack)); }
+    /*
+     *   This is a breakpoint to trigger an exception for debugging
+     *   purposes. Keep this commented out, unless you want an exception
+     *   to constantly stop the kernel from booting, and you keep on
+     *   searching the entire codebase for the entire day.
+     */
 
+    // unsafe { core::arch::asm!("brk #0", options(nomem, nostack)); }
+
+    /*
+     *   Probes for devices on the system. This is where we would initialize
+     *   drivers for devices such as VirtIO, PCI, USB, etc.
+     */
+
+    let gpu_device = drivers::virtio::mmio::probe();
+
+    // Check for a GPU device
+    if let Some(device) = gpu_device {
+        uart_puts("[GPU] Initializing VirtIO transport...\n");
+
+        match device.initialize(0) {
+            /*
+             *   If the GPU transport is initialized successfully,
+             *   we initialize the control queue for the device.
+             */
+            Ok(()) => {
+                uart_puts("[GPU] Transport initialized; FEATURES_OK confirmed\n");
+
+                match drivers::virtio::queue::initialize(&device) {
+                    /*
+                     *   If the control queue is initialized successfully,
+                     *   we print the queue size and confirm that the
+                     *   control queue is ready.
+                     */
+                    Ok(mut queue) => {
+                        uart_puts("[GPU] Control queue ready: ");
+                        uart_put_hex(queue.size as u64);
+                        uart_puts(" descriptors\n");
+
+                        match drivers::virtio::gpu::query_display_info(&mut queue) {
+                            Ok(()) => {
+                                uart_puts("[GPU] Display discovery successful\n");
+
+                                /*
+                                 *   Initialize the logical framebuffer.
+                                 *   The target display resolution is 1080 x 2400.
+                                 *   This currently allocates and populates guest
+                                 *   memory; GPU resource attachment is a separate
+                                 *   initialization stage.
+                                 */
+
+                                let framebuffer = graphics::framebuffer::Framebuffer::initialize();
+
+                                uart_puts("[GRAPHICS] Framebuffer allocated\n");
+                                uart_puts("[GRAPHICS] Resolution: ");
+                                uart_put_hex(framebuffer.width as u64);
+                                uart_puts(" x ");
+                                uart_put_hex(framebuffer.height as u64);
+                                uart_puts("\n");
+
+                                uart_puts("[GRAPHICS] Framebuffer address: ");
+                                uart_put_hex(framebuffer.address as u64);
+                                uart_puts("\n");
+
+                                uart_puts("[GRAPHICS] Framebuffer size: ");
+                                uart_put_hex(framebuffer.size as u64);
+                                uart_puts(" bytes\n");
+
+                                /*
+                                 *   Draw a temporary test pattern into the
+                                 *   framebuffer. It will become visible once
+                                 *   the GPU resource and scanout are configured.
+                                 */
+
+                                framebuffer.draw_test_pattern();
+
+                                /*
+                                *   Render the embedded .amborvyn branding asset into the framebuffer.
+                                *   The source image is RGB888; the framebuffer uses B8G8R8X8.
+                                */
+
+                                if graphics::splash::render(&framebuffer) {
+                                    uart_puts("[SPLASH] Branding rendered into framebuffer\n");
+
+                                    match drivers::virtio::gpu::initialize_display(&mut queue, &framebuffer) {
+                                        Ok(()) => {
+                                            uart_puts("[GRAPHICS] Display initialized successfully\n");
+                                            uart_puts("[SPLASH] .amborvyn branding displayed\n");
+                                            uart_puts("[SPLASH] Waiting 5 seconds...\n");
+
+                                            arch::aarch64::timer::delay_ms(5000);
+
+                                            uart_puts("[SPLASH] Boot branding complete\n");
+                                        }
+                                        Err(error) => {
+                                            uart_puts("[GRAPHICS] Display initialization failed\n");
+
+                                            match error {
+                                                drivers::virtio::gpu::GpuError::Queue(_) => uart_puts("[GRAPHICS] VirtIO queue error\n"),
+                                                drivers::virtio::gpu::GpuError::ShortResponse => uart_puts("[GRAPHICS] Short GPU response\n"),
+                                                drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
+                                                    uart_puts("[GRAPHICS] Unexpected GPU response: ");
+                                                    uart_put_hex(code as u64);
+                                                    uart_puts("\n");
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    uart_puts("[SPLASH] Invalid branding asset dimensions\n");
+                                }
+                            }
+
+                            Err(error) => {
+                                uart_puts("[GPU] Display discovery failed: ");
+
+                                match error {
+                                    drivers::virtio::gpu::GpuError::ShortResponse => {
+                                        uart_puts("short response\n");
+                                    }
+
+                                    drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
+                                        uart_puts("unexpected response ");
+                                        uart_put_hex(code as u64);
+                                        uart_puts("\n");
+                                    }
+
+                                    drivers::virtio::gpu::GpuError::Queue(queue_error) => {
+                                        uart_puts("queue error: ");
+
+                                        match queue_error {
+                                            drivers::virtio::queue::QueueError::QueueUnavailable => {
+                                                uart_puts("unavailable\n");
+                                            }
+
+                                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => {
+                                                uart_puts("already in use\n");
+                                            }
+
+                                            drivers::virtio::queue::QueueError::InvalidQueueSize => {
+                                                uart_puts("invalid size\n");
+                                            }
+
+                                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => {
+                                                uart_puts("memory out of range\n");
+                                            }
+
+                                            drivers::virtio::queue::QueueError::DeviceTimeout => {
+                                                uart_puts("device timeout\n");
+                                            }
+
+                                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => {
+                                                uart_puts("invalid used descriptor\n");
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    /*
+                     *   If the control queue initialization fails, we print
+                     *   the error message and the reason for the failure.
+                     */
+                    Err(error) => {
+                        uart_puts("[GPU] Control queue initialization failed: ");
+
+                        match error {
+                            drivers::virtio::queue::QueueError::QueueUnavailable => {
+                                uart_puts("queue unavailable\n");
+                            }
+
+                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => {
+                                uart_puts("queue already in use\n");
+                            }
+
+                            drivers::virtio::queue::QueueError::InvalidQueueSize => {
+                                uart_puts("invalid queue size\n");
+                            }
+
+                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => {
+                                uart_puts("memory out of range\n");
+                            }
+
+                            drivers::virtio::queue::QueueError::DeviceTimeout => {
+                                uart_puts("device timeout\n");
+                            }
+
+                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => {
+                                uart_puts("invalid used descriptor\n");
+                            }
+                        }
+                    }
+                }
+            }
+
+            /*
+             *   If the GPU transport initialization fails, we print
+             *   the error message and the reason for the failure.
+             */
+            Err(error) => {
+                uart_puts("[GPU] Transport initialization failed: ");
+
+                match error {
+                    drivers::virtio::mmio::VirtioError::UnsupportedVersion => {
+                        uart_puts("unsupported version\n");
+                    }
+
+                    drivers::virtio::mmio::VirtioError::ResetTimeout => {
+                        uart_puts("reset timeout\n");
+                    }
+
+                    drivers::virtio::mmio::VirtioError::InvalidDevice => {
+                        uart_puts("invalid device\n");
+                    }
+
+                    drivers::virtio::mmio::VirtioError::UnsupportedFeatures => {
+                        uart_puts("unsupported features\n");
+                    }
+
+                    drivers::virtio::mmio::VirtioError::FeatureNegotiationFailed => {
+                        uart_puts("feature negotiation rejected\n");
+                    }
+
+                    drivers::virtio::mmio::VirtioError::DriverNotReady => {
+                        uart_puts("driver not ready\n");
+                    }
+                }
+            }
+        }
+    } else {
+        // No GPU device found exception handling
+        uart_puts("[GPU] Graphics device unavailable\n");
+    }
+
+    // Wait for events (wfe) infinite loop to keep the kernel running
     loop {
         unsafe {
             core::arch::asm!("wfe", options(nomem, nostack));
         }
     }
 }
+
+/*
+ *   This is the panic handler for the kernel. It is called when a panic occurs
+ *   in the kernel, and then enters an infinite loop, effectively halting the kernel.
+ */
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     uart_puts("\n[KERNEL PANIC]\n");
 
+    // Wait for events (wfe) infinite loop to keep the kernel running
     loop {
         unsafe {
             core::arch::asm!("wfe", options(nomem, nostack));
         }
     }
 }
+
+/*
+ *   The kernel code is intentionally small, and I have tried to comment as much
+ *   bullsh*t as possible. The codebase is divided into modules to help
+ *   organize and maintain the code, so the number of people cussing me out
+ *   can be minimized.
+ *
+ *   If you feel like you have some queries regarding this mess, feel free to
+ *   access AI tools like ChatGPT, Gemini or Claude. If you still have issues,
+ *   mail me at aritrashsarkarofficial@gmail.com - though if the AI tools couldn't
+ *   clear your doubts, chances of me being able to do so are slim.
+ */

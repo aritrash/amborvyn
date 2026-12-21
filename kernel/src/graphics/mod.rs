@@ -1,1 +1,7 @@
+/*
+ * Filename: mod.rs
+ * Purpose: Exposes graphics primitives and framebuffer functionality.
+ */
+
+pub mod framebuffer;
 pub mod splash;
