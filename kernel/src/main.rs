@@ -36,10 +36,12 @@
 mod arch;
 mod graphics;
 mod drivers;
+mod boot;
+mod memory;
 
 use core::arch::global_asm;
-use graphics::color::Color;
-use graphics::text::TextRenderer;
+use graphics::boot_screen::BootScreen;
+use graphics::splash;
 
 /*
  *   This is the path to the boot assembly code for the
@@ -109,15 +111,26 @@ pub(crate) fn uart_put_hex(value: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rust_main() -> ! {
+pub extern "C" fn rust_main(fdt_address: usize) -> ! {
     /*
      *   This is the entry point for the Rust kernel. It is called
      *   from the assembly boot code after the CPU has been
      *   initialized and the stack has been set up.
      */
 
+    // Initialize the boot progress tracker
+    let mut boot_progress = boot::progress::BootProgress::new();
+
     // Initialize the UART for serial output
     uart_init();
+
+    // Discover and validate physical memory before continuing kernel initialization.
+    memory::initialize(fdt_address);
+
+    // Track boot process
+    boot_progress.complete(boot::progress::BootStage::KernelEntry);
+    boot_progress.complete(boot::progress::BootStage::ExceptionSubsystem);
+    boot_progress.complete(boot::progress::BootStage::UartInitialization);
 
     // Kernel banner and status messages
     uart_puts("\n");
@@ -148,6 +161,7 @@ pub extern "C" fn rust_main() -> ! {
      */
 
     let gpu_device = drivers::virtio::mmio::probe();
+    boot_progress.complete(boot::progress::BootStage::DeviceDiscovery);
 
     if let Some(device) = gpu_device {
         uart_puts("[GPU] Initializing VirtIO transport...\n");
@@ -155,23 +169,26 @@ pub extern "C" fn rust_main() -> ! {
         match device.initialize(0) {
             Ok(()) => {
                 uart_puts("[GPU] Transport initialized; FEATURES_OK confirmed\n");
+                boot_progress.complete(boot::progress::BootStage::VirtioTransport);
 
                 match drivers::virtio::queue::initialize(&device) {
                     Ok(mut queue) => {
                         uart_puts("[GPU] Control queue ready: ");
                         uart_put_hex(queue.size as u64);
                         uart_puts(" descriptors\n");
+                        boot_progress.complete(boot::progress::BootStage::ControlQueue);
 
                         match drivers::virtio::gpu::query_display_info(&mut queue) {
                             Ok(()) => {
                                 uart_puts("[GPU] Display discovery successful\n");
+                                boot_progress.complete(boot::progress::BootStage::DisplayDiscovery);
 
                                 /*
-                                 *   Initialize the logical framebuffer.
-                                 *   The target display resolution is 1080 x 2400.
-                                 */
-
+                                * Initialize the logical framebuffer.
+                                * The target display resolution is 1080 x 2400.
+                                */
                                 let framebuffer = graphics::framebuffer::Framebuffer::initialize();
+                                boot_progress.complete(boot::progress::BootStage::FramebufferInitialization);
 
                                 uart_puts("[GRAPHICS] Framebuffer allocated\n");
                                 uart_puts("[GRAPHICS] Resolution: ");
@@ -188,28 +205,13 @@ pub extern "C" fn rust_main() -> ! {
                                 uart_put_hex(framebuffer.size as u64);
                                 uart_puts(" bytes\n");
 
-                                // =====================================================
-                                // TEMPORARY TEXT RENDERING TEST - M2.2
-                                // Remove this section after validating the native font.
-                                // =====================================================
+                                boot_progress.complete(boot::progress::BootStage::GraphicsInitialization);
+                                boot_progress.complete(boot::progress::BootStage::BitmapFontInitialization);
 
-                                uart_puts("[TEXT] Starting native bitmap font test...\n");
-
-                                framebuffer.clear(20, 20, 28);
-
-                                let text = TextRenderer::new(&framebuffer, 4);
-                                let foreground = Color::rgb(240, 240, 245);
-                                let background = Color::rgb(20, 20, 28);
-
-                                text.draw_string(60, 80, ".amborvyn", Color::rgb(255, 190, 60), background);
-                                text.draw_string(60, 160, "Native Bitmap Font", foreground, background);
-                                text.draw_string(60, 240, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", foreground, background);
-                                text.draw_string(60, 320, "abcdefghijklmnopqrstuvwxyz", foreground, background);
-                                text.draw_string(60, 400, "0123456789", foreground, background);
-                                text.draw_string(60, 480, "!@#$%^&*()_+-=[]{};':\",./<>?", foreground, background);
-                                text.draw_string(60, 560, "AArch64 | Rust | VirtIO GPU", Color::rgb(100, 200, 255), background);
-
-                                uart_puts("[TEXT] Glyph rendering completed\n");
+                                // Initialize the black boot progress screen.
+                                let boot_screen = BootScreen::new(&framebuffer);
+                                boot_screen.initialize();
+                                boot_screen.render_progress(boot_progress.percent());
 
                                 // =====================================================
                                 // GPU FRAMEBUFFER PRESENTATION
@@ -221,21 +223,47 @@ pub extern "C" fn rust_main() -> ! {
                                 match drivers::virtio::gpu::initialize_display(&mut queue, &framebuffer) {
                                     Ok(()) => {
                                         uart_puts("[GRAPHICS] Display initialized successfully\n");
-                                        uart_puts("[TEXT] Native bitmap font displayed\n");
-                                    }
+                                        uart_puts("[BOOT] Progress interface active\n");
 
+                                        uart_puts("[BOOT] Progress: ");
+                                        uart_put_hex(boot_progress.percent() as u64);
+                                        uart_puts("%\n");
+
+                                        // Complete the currently implemented boot sequence.
+                                        boot_progress.complete(boot::progress::BootStage::BootSequenceComplete);
+
+                                        // Render the final 100% progress state.
+                                        boot_screen.render_progress(boot_progress.percent());
+
+                                        match drivers::virtio::gpu::refresh_display(&mut queue, &framebuffer) {
+                                            Ok(()) => {
+                                                uart_puts("[BOOT] Progress reached 100%\n");
+                                                uart_puts("[BOOT] Holding completed progress screen for 1 second...\n");
+
+                                                // Allow the user to see the completed progress bar.
+                                                arch::aarch64::timer::delay_ms(1000);
+
+                                                // Replace the progress screen with Amborvyn branding.
+                                                uart_puts("[SPLASH] Rendering Amborvyn logo...\n");
+
+                                                if splash::render(&framebuffer) {
+                                                    match drivers::virtio::gpu::refresh_display(&mut queue, &framebuffer) {
+                                                        Ok(()) => uart_puts("[SPLASH] Amborvyn logo displayed successfully\n"),
+                                                        Err(_) => uart_puts("[SPLASH] Logo presentation failed\n"),
+                                                    }
+                                                } else {
+                                                    uart_puts("[SPLASH] Logo rendering failed\n");
+                                                }
+                                            }
+                                            Err(_) => uart_puts("[BOOT] Final progress presentation failed\n"),
+                                        }
+                                    }
                                     Err(error) => {
                                         uart_puts("[GRAPHICS] Display initialization failed: ");
 
                                         match error {
-                                            drivers::virtio::gpu::GpuError::Queue(_) => {
-                                                uart_puts("VirtIO queue error\n");
-                                            }
-
-                                            drivers::virtio::gpu::GpuError::ShortResponse => {
-                                                uart_puts("short GPU response\n");
-                                            }
-
+                                            drivers::virtio::gpu::GpuError::Queue(_) => uart_puts("VirtIO queue error\n"),
+                                            drivers::virtio::gpu::GpuError::ShortResponse => uart_puts("short GPU response\n"),
                                             drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
                                                 uart_puts("unexpected GPU response: ");
                                                 uart_put_hex(code as u64);
@@ -244,26 +272,18 @@ pub extern "C" fn rust_main() -> ! {
                                         }
                                     }
                                 }
-
-                                // =====================================================
-                                // END TEMPORARY TEXT RENDERING TEST
-                                // =====================================================
                             }
 
                             Err(error) => {
                                 uart_puts("[GPU] Display discovery failed: ");
 
                                 match error {
-                                    drivers::virtio::gpu::GpuError::ShortResponse => {
-                                        uart_puts("short response\n");
-                                    }
-
+                                    drivers::virtio::gpu::GpuError::ShortResponse => uart_puts("short response\n"),
                                     drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
                                         uart_puts("unexpected response ");
                                         uart_put_hex(code as u64);
                                         uart_puts("\n");
                                     }
-
                                     drivers::virtio::gpu::GpuError::Queue(queue_error) => {
                                         uart_puts("queue error: ");
 
@@ -282,10 +302,9 @@ pub extern "C" fn rust_main() -> ! {
                     }
 
                     /*
-                     *   If the control queue initialization fails, we print
-                     *   the error message and the reason for the failure.
-                     */
-
+                    * If control queue initialization fails, print the error
+                    * and the reason for the failure.
+                    */
                     Err(error) => {
                         uart_puts("[GPU] Control queue initialization failed: ");
 
@@ -302,10 +321,9 @@ pub extern "C" fn rust_main() -> ! {
             }
 
             /*
-             *   If the GPU transport initialization fails, we print
-             *   the error message and the reason for the failure.
-             */
-
+            * If GPU transport initialization fails, print the error
+            * and the reason for the failure.
+            */
             Err(error) => {
                 uart_puts("[GPU] Transport initialization failed: ");
 
@@ -320,7 +338,7 @@ pub extern "C" fn rust_main() -> ! {
             }
         }
     } else {
-        // No GPU device found exception handling
+        // No GPU device found.
         uart_puts("[GPU] Graphics device unavailable\n");
     }
 

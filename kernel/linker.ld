@@ -1,13 +1,24 @@
+/*
+ * Filename: linker.ld
+ * Purpose: Defines the AArch64 kernel memory layout, section placement and linker symbols.
+ */
+
 ENTRY(_start)
 
 SECTIONS
 {
     . = 0x40200000;
+    __kernel_start = .;
 
-    .text : ALIGN(2048)
+    .text : ALIGN(16)
     {
         KEEP(*(.text.boot))
+
+        . = ALIGN(2048);
+        __vectors_start = .;
         KEEP(*(.text.vectors))
+        __vectors_end = .;
+
         *(.text .text.*)
     }
 
@@ -33,7 +44,11 @@ SECTIONS
 
     .stack (NOLOAD) : ALIGN(16)
     {
+        __stack_bottom = .;
         . += 0x10000;
         __stack_top = .;
     }
+
+    . = ALIGN(4096);
+    __kernel_end = .;
 }

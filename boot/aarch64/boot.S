@@ -30,6 +30,8 @@ _start:
     b 1b
 
 2:
+    // Pass QEMU's bare-metal FDT address to the Rust kernel.
+    movz x0, #0x4000, lsl #16
     bl rust_main
 
 3:

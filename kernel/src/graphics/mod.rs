@@ -8,3 +8,4 @@ pub mod splash;
 pub mod color;
 pub mod primitives;
 pub mod text;
+pub mod boot_screen;
