@@ -46,11 +46,7 @@ impl Framebuffer {
     }
 
     pub fn clear(&self, red: u8, green: u8, blue: u8) {
-        for y in 0..self.height as usize {
-            for x in 0..self.width as usize {
-                self.put_pixel(x, y, red, green, blue);
-            }
-        }
+        self.fill_rect(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, super::color::Color::rgb(red, green, blue));
     }
 
     pub fn put_pixel(&self, x: usize, y: usize, red: u8, green: u8, blue: u8) {

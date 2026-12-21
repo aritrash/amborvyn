@@ -5,3 +5,6 @@
 
 pub mod framebuffer;
 pub mod splash;
+pub mod color;
+pub mod primitives;
+pub mod text;

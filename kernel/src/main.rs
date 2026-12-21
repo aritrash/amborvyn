@@ -37,13 +37,9 @@ mod arch;
 mod graphics;
 mod drivers;
 
-/*
- *   Typically this kernel doesn't depend much on standard
- *   library, but we do need this one for the assembly code
- *   to be included.
- */
-
 use core::arch::global_asm;
+use graphics::color::Color;
+use graphics::text::TextRenderer;
 
 /*
  *   This is the path to the boot assembly code for the
@@ -63,6 +59,7 @@ const UART_LCR_H: usize = 0x2C;
 const UART_CR: usize = 0x30;
 
 // UART helper functions
+
 unsafe fn uart_write(offset: usize, value: u32) {
     unsafe {
         core::ptr::write_volatile((UART_BASE + offset) as *mut u32, value);
@@ -97,7 +94,6 @@ pub(crate) fn uart_puts(message: &str) {
         if character == b'\n' {
             uart_putc(b'\r');
         }
-
         uart_putc(character);
     }
 }
@@ -153,24 +149,14 @@ pub extern "C" fn rust_main() -> ! {
 
     let gpu_device = drivers::virtio::mmio::probe();
 
-    // Check for a GPU device
     if let Some(device) = gpu_device {
         uart_puts("[GPU] Initializing VirtIO transport...\n");
 
         match device.initialize(0) {
-            /*
-             *   If the GPU transport is initialized successfully,
-             *   we initialize the control queue for the device.
-             */
             Ok(()) => {
                 uart_puts("[GPU] Transport initialized; FEATURES_OK confirmed\n");
 
                 match drivers::virtio::queue::initialize(&device) {
-                    /*
-                     *   If the control queue is initialized successfully,
-                     *   we print the queue size and confirm that the
-                     *   control queue is ready.
-                     */
                     Ok(mut queue) => {
                         uart_puts("[GPU] Control queue ready: ");
                         uart_put_hex(queue.size as u64);
@@ -183,9 +169,6 @@ pub extern "C" fn rust_main() -> ! {
                                 /*
                                  *   Initialize the logical framebuffer.
                                  *   The target display resolution is 1080 x 2400.
-                                 *   This currently allocates and populates guest
-                                 *   memory; GPU resource attachment is a separate
-                                 *   initialization stage.
                                  */
 
                                 let framebuffer = graphics::framebuffer::Framebuffer::initialize();
@@ -205,49 +188,66 @@ pub extern "C" fn rust_main() -> ! {
                                 uart_put_hex(framebuffer.size as u64);
                                 uart_puts(" bytes\n");
 
-                                /*
-                                 *   Draw a temporary test pattern into the
-                                 *   framebuffer. It will become visible once
-                                 *   the GPU resource and scanout are configured.
-                                 */
+                                // =====================================================
+                                // TEMPORARY TEXT RENDERING TEST - M2.2
+                                // Remove this section after validating the native font.
+                                // =====================================================
 
-                                framebuffer.draw_test_pattern();
+                                uart_puts("[TEXT] Starting native bitmap font test...\n");
 
-                                /*
-                                *   Render the embedded .amborvyn branding asset into the framebuffer.
-                                *   The source image is RGB888; the framebuffer uses B8G8R8X8.
-                                */
+                                framebuffer.clear(20, 20, 28);
 
-                                if graphics::splash::render(&framebuffer) {
-                                    uart_puts("[SPLASH] Branding rendered into framebuffer\n");
+                                let text = TextRenderer::new(&framebuffer, 4);
+                                let foreground = Color::rgb(240, 240, 245);
+                                let background = Color::rgb(20, 20, 28);
 
-                                    match drivers::virtio::gpu::initialize_display(&mut queue, &framebuffer) {
-                                        Ok(()) => {
-                                            uart_puts("[GRAPHICS] Display initialized successfully\n");
-                                            uart_puts("[SPLASH] .amborvyn branding displayed\n");
-                                            uart_puts("[SPLASH] Waiting 5 seconds...\n");
+                                text.draw_string(60, 80, ".amborvyn", Color::rgb(255, 190, 60), background);
+                                text.draw_string(60, 160, "Native Bitmap Font", foreground, background);
+                                text.draw_string(60, 240, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", foreground, background);
+                                text.draw_string(60, 320, "abcdefghijklmnopqrstuvwxyz", foreground, background);
+                                text.draw_string(60, 400, "0123456789", foreground, background);
+                                text.draw_string(60, 480, "!@#$%^&*()_+-=[]{};':\",./<>?", foreground, background);
+                                text.draw_string(60, 560, "AArch64 | Rust | VirtIO GPU", Color::rgb(100, 200, 255), background);
 
-                                            arch::aarch64::timer::delay_ms(5000);
+                                uart_puts("[TEXT] Glyph rendering completed\n");
 
-                                            uart_puts("[SPLASH] Boot branding complete\n");
-                                        }
-                                        Err(error) => {
-                                            uart_puts("[GRAPHICS] Display initialization failed\n");
+                                // =====================================================
+                                // GPU FRAMEBUFFER PRESENTATION
+                                // Transfer the rendered framebuffer to the GPU.
+                                // =====================================================
 
-                                            match error {
-                                                drivers::virtio::gpu::GpuError::Queue(_) => uart_puts("[GRAPHICS] VirtIO queue error\n"),
-                                                drivers::virtio::gpu::GpuError::ShortResponse => uart_puts("[GRAPHICS] Short GPU response\n"),
-                                                drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
-                                                    uart_puts("[GRAPHICS] Unexpected GPU response: ");
-                                                    uart_put_hex(code as u64);
-                                                    uart_puts("\n");
-                                                }
+                                uart_puts("[GRAPHICS] Initializing display resource...\n");
+
+                                match drivers::virtio::gpu::initialize_display(&mut queue, &framebuffer) {
+                                    Ok(()) => {
+                                        uart_puts("[GRAPHICS] Display initialized successfully\n");
+                                        uart_puts("[TEXT] Native bitmap font displayed\n");
+                                    }
+
+                                    Err(error) => {
+                                        uart_puts("[GRAPHICS] Display initialization failed: ");
+
+                                        match error {
+                                            drivers::virtio::gpu::GpuError::Queue(_) => {
+                                                uart_puts("VirtIO queue error\n");
+                                            }
+
+                                            drivers::virtio::gpu::GpuError::ShortResponse => {
+                                                uart_puts("short GPU response\n");
+                                            }
+
+                                            drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
+                                                uart_puts("unexpected GPU response: ");
+                                                uart_put_hex(code as u64);
+                                                uart_puts("\n");
                                             }
                                         }
                                     }
-                                } else {
-                                    uart_puts("[SPLASH] Invalid branding asset dimensions\n");
                                 }
+
+                                // =====================================================
+                                // END TEMPORARY TEXT RENDERING TEST
+                                // =====================================================
                             }
 
                             Err(error) => {
@@ -268,29 +268,12 @@ pub extern "C" fn rust_main() -> ! {
                                         uart_puts("queue error: ");
 
                                         match queue_error {
-                                            drivers::virtio::queue::QueueError::QueueUnavailable => {
-                                                uart_puts("unavailable\n");
-                                            }
-
-                                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => {
-                                                uart_puts("already in use\n");
-                                            }
-
-                                            drivers::virtio::queue::QueueError::InvalidQueueSize => {
-                                                uart_puts("invalid size\n");
-                                            }
-
-                                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => {
-                                                uart_puts("memory out of range\n");
-                                            }
-
-                                            drivers::virtio::queue::QueueError::DeviceTimeout => {
-                                                uart_puts("device timeout\n");
-                                            }
-
-                                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => {
-                                                uart_puts("invalid used descriptor\n");
-                                            }
+                                            drivers::virtio::queue::QueueError::QueueUnavailable => uart_puts("unavailable\n"),
+                                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => uart_puts("already in use\n"),
+                                            drivers::virtio::queue::QueueError::InvalidQueueSize => uart_puts("invalid size\n"),
+                                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => uart_puts("memory out of range\n"),
+                                            drivers::virtio::queue::QueueError::DeviceTimeout => uart_puts("device timeout\n"),
+                                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => uart_puts("invalid used descriptor\n"),
                                         }
                                     }
                                 }
@@ -302,33 +285,17 @@ pub extern "C" fn rust_main() -> ! {
                      *   If the control queue initialization fails, we print
                      *   the error message and the reason for the failure.
                      */
+
                     Err(error) => {
                         uart_puts("[GPU] Control queue initialization failed: ");
 
                         match error {
-                            drivers::virtio::queue::QueueError::QueueUnavailable => {
-                                uart_puts("queue unavailable\n");
-                            }
-
-                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => {
-                                uart_puts("queue already in use\n");
-                            }
-
-                            drivers::virtio::queue::QueueError::InvalidQueueSize => {
-                                uart_puts("invalid queue size\n");
-                            }
-
-                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => {
-                                uart_puts("memory out of range\n");
-                            }
-
-                            drivers::virtio::queue::QueueError::DeviceTimeout => {
-                                uart_puts("device timeout\n");
-                            }
-
-                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => {
-                                uart_puts("invalid used descriptor\n");
-                            }
+                            drivers::virtio::queue::QueueError::QueueUnavailable => uart_puts("queue unavailable\n"),
+                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => uart_puts("queue already in use\n"),
+                            drivers::virtio::queue::QueueError::InvalidQueueSize => uart_puts("invalid queue size\n"),
+                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => uart_puts("memory out of range\n"),
+                            drivers::virtio::queue::QueueError::DeviceTimeout => uart_puts("device timeout\n"),
+                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => uart_puts("invalid used descriptor\n"),
                         }
                     }
                 }
@@ -338,33 +305,17 @@ pub extern "C" fn rust_main() -> ! {
              *   If the GPU transport initialization fails, we print
              *   the error message and the reason for the failure.
              */
+
             Err(error) => {
                 uart_puts("[GPU] Transport initialization failed: ");
 
                 match error {
-                    drivers::virtio::mmio::VirtioError::UnsupportedVersion => {
-                        uart_puts("unsupported version\n");
-                    }
-
-                    drivers::virtio::mmio::VirtioError::ResetTimeout => {
-                        uart_puts("reset timeout\n");
-                    }
-
-                    drivers::virtio::mmio::VirtioError::InvalidDevice => {
-                        uart_puts("invalid device\n");
-                    }
-
-                    drivers::virtio::mmio::VirtioError::UnsupportedFeatures => {
-                        uart_puts("unsupported features\n");
-                    }
-
-                    drivers::virtio::mmio::VirtioError::FeatureNegotiationFailed => {
-                        uart_puts("feature negotiation rejected\n");
-                    }
-
-                    drivers::virtio::mmio::VirtioError::DriverNotReady => {
-                        uart_puts("driver not ready\n");
-                    }
+                    drivers::virtio::mmio::VirtioError::UnsupportedVersion => uart_puts("unsupported version\n"),
+                    drivers::virtio::mmio::VirtioError::ResetTimeout => uart_puts("reset timeout\n"),
+                    drivers::virtio::mmio::VirtioError::InvalidDevice => uart_puts("invalid device\n"),
+                    drivers::virtio::mmio::VirtioError::UnsupportedFeatures => uart_puts("unsupported features\n"),
+                    drivers::virtio::mmio::VirtioError::FeatureNegotiationFailed => uart_puts("feature negotiation rejected\n"),
+                    drivers::virtio::mmio::VirtioError::DriverNotReady => uart_puts("driver not ready\n"),
                 }
             }
         }
