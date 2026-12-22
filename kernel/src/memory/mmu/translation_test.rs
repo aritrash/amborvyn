@@ -229,6 +229,9 @@ pub fn run() -> bool {
     let transactional_passed = verify_transactional_allocation(physical_1);
     passed &= transactional_passed;
 
+    let permissions_passed = verify_read_only_permissions(physical_1);
+    passed &= permissions_passed;
+
     unsafe {
         buddy::free_page(physical_1);
         buddy::free_page(physical_2);
@@ -242,4 +245,48 @@ pub fn run() -> bool {
     });
 
     passed
+}
+
+fn verify_read_only_permissions(physical_address: u64) -> bool {
+    const VIRTUAL_ADDRESS: u64 = 0x8400_0000;
+    const ORIGINAL_VALUE: u64 = 0xA6B0_2026_CAFE_BABE;
+    const ATTEMPTED_VALUE: u64 = 0xDEAD_BEEF_DEAD_BEEF;
+
+    crate::uart_puts("\n[MMU] Testing hardware-enforced page permissions...\n");
+
+    unsafe {
+        core::ptr::write_volatile(physical_address as *mut u64, ORIGINAL_VALUE);
+    }
+
+    let mapped = super::map_page(VIRTUAL_ADDRESS, physical_address, PagePermissions::KernelReadOnly);
+    report("Kernel read-only page mapping", mapped);
+
+    if !mapped {
+        return false;
+    }
+
+    let read_value = unsafe {
+        core::ptr::read_volatile(VIRTUAL_ADDRESS as *const u64)
+    };
+
+    let read_passed = read_value == ORIGINAL_VALUE;
+    report("Kernel read-only page read", read_passed);
+
+    let fault_recovered = crate::arch::aarch64::exception::write_expect_permission_fault(VIRTUAL_ADDRESS, ATTEMPTED_VALUE);
+    report("Hardware write-permission fault and recovery", fault_recovered);
+
+    let physical_value = unsafe {
+        core::ptr::read_volatile(physical_address as *const u64)
+    };
+
+    let write_blocked = physical_value == ORIGINAL_VALUE;
+    report("Rejected write preserved physical contents", write_blocked);
+
+    let unmapped = super::unmap_page(VIRTUAL_ADDRESS);
+    report("Read-only page unmapping", unmapped);
+
+    let removal_passed = unmapped && super::translate_address(VIRTUAL_ADDRESS).is_none();
+    report("Read-only mapping removal", removal_passed);
+
+    read_passed && fault_recovered && write_blocked && removal_passed
 }

@@ -124,6 +124,12 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
     // Initialize the UART for serial output
     uart_init();
 
+    // CPU-local exception state initialization for the current CPU (CPU 0)
+    if !crate::arch::aarch64::exception::initialize_current_cpu(0) {
+        uart_puts("[KERNEL] CPU-local exception initialization failed.\n");
+        loop { core::hint::spin_loop(); }
+    }
+
     // Discover and validate physical memory before continuing kernel initialization.
     memory::initialize(fdt_address);
 
@@ -134,11 +140,13 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
 
     crate::arch::aarch64::mmu_diag::inspect();
 
+    // Prepare the MMU for activation
     if !crate::memory::mmu::prepare() {
         crate::uart_puts("[KERNEL] MMU preparation failed. Halting.\n");
         loop { core::hint::spin_loop(); }
     }
 
+    // Activate the MMU for virtual address translation
     if !crate::memory::mmu::activate() {
         crate::uart_puts("[KERNEL] MMU activation failed. Halting.\n");
         loop { core::hint::spin_loop(); }
@@ -146,16 +154,20 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
 
     crate::uart_puts("[KERNEL] UART operational after MMU activation.\n");
 
+    // Verify MMU functionality and memory access permissions
     if !crate::arch::aarch64::mmu_diag::inspect_active() {
         crate::uart_puts("[KERNEL] Active MMU verification failed.\n");
         loop { core::hint::spin_loop(); }
     }
 
+    // Verify that the MMU is correctly enforcing access permissions 
+    // and non-identity mappings
     if !crate::memory::mmu::verify_accesses() {
         crate::uart_puts("[KERNEL] MMU memory access verification failed. Halting.\n");
         loop { core::hint::spin_loop(); }
     }
 
+    // Verify that the MMU is correctly enforcing non-identity mappings
     if !crate::memory::mmu::verify_non_identity_mapping() {
         crate::uart_puts("[KERNEL] Non-identity translation verification failed. Halting.\n");
         loop { core::hint::spin_loop(); }
