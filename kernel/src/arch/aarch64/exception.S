@@ -126,3 +126,18 @@ mmu_faulting_store_recovery:
     ret
 
 .size mmu_faulting_store, . - mmu_faulting_store
+
+// Deliberately execute a function pointer for the MMU execute-permission test.
+.global mmu_faulting_execute
+.type mmu_faulting_execute, %function
+
+mmu_faulting_execute:
+    mov x9, x30
+    blr x0
+
+.global mmu_faulting_execute_recovery
+mmu_faulting_execute_recovery:
+    mov x30, x9
+    ret
+
+.size mmu_faulting_execute, . - mmu_faulting_execute

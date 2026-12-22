@@ -232,6 +232,9 @@ pub fn run() -> bool {
     let permissions_passed = verify_read_only_permissions(physical_1);
     passed &= permissions_passed;
 
+    let execute_never_passed = verify_execute_never(physical_1);
+    passed &= execute_never_passed;
+
     unsafe {
         buddy::free_page(physical_1);
         buddy::free_page(physical_2);
@@ -289,4 +292,40 @@ fn verify_read_only_permissions(physical_address: u64) -> bool {
     report("Read-only mapping removal", removal_passed);
 
     read_passed && fault_recovered && write_blocked && removal_passed
+}
+
+fn verify_execute_never(physical_address: u64) -> bool {
+    const VIRTUAL_ADDRESS: u64 = 0x8500_0000;
+    const ARM64_RET: u32 = 0xD65F03C0;
+
+    crate::uart_puts("\n[MMU] Testing hardware-enforced execute-never permissions...\n");
+
+    unsafe {
+        core::ptr::write_volatile(physical_address as *mut u32, ARM64_RET);
+        core::arch::asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack, preserves_flags));
+    }
+
+    let mapped = super::map_page(VIRTUAL_ADDRESS, physical_address, PagePermissions::KernelReadWrite);
+    report("Non-executable kernel page mapping", mapped);
+
+    if !mapped {
+        return false;
+    }
+
+    let read_passed = unsafe {
+        core::ptr::read_volatile(VIRTUAL_ADDRESS as *const u32) == ARM64_RET
+    };
+
+    report("Non-executable page remains readable", read_passed);
+
+    let fault_recovered = crate::arch::aarch64::exception::execute_expect_permission_fault(VIRTUAL_ADDRESS);
+    report("Hardware instruction-permission fault and recovery", fault_recovered);
+
+    let unmapped = super::unmap_page(VIRTUAL_ADDRESS);
+    report("Execute-never page unmapping", unmapped);
+
+    let removal_passed = unmapped && super::translate_address(VIRTUAL_ADDRESS).is_none();
+    report("Execute-never mapping removal", removal_passed);
+
+    read_passed && fault_recovered && unmapped && removal_passed
 }
