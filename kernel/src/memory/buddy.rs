@@ -128,3 +128,26 @@ pub fn initialize(available: &[Option<MemoryRegion>], count: usize) -> bool {
 
     true
 }
+
+/*
+ * Allocate one physical page.
+ *
+ * SAFETY:
+ * The allocator must be initialized, and calls must be serialized.
+ */
+pub unsafe fn allocate_page() -> Option<u64> {
+    let allocator = unsafe { &mut *core::ptr::addr_of_mut!(ALLOCATOR) };
+    allocator.alloc_pages(0).ok()
+}
+
+/*
+ * Return one previously allocated physical page.
+ *
+ * SAFETY:
+ * The address must be a valid order-0 allocation returned by allocate_page(),
+ * and calls must be serialized.
+ */
+pub unsafe fn free_page(address: u64) -> bool {
+    let allocator = unsafe { &mut *core::ptr::addr_of_mut!(ALLOCATOR) };
+    allocator.free_pages(address, 0).is_ok()
+}

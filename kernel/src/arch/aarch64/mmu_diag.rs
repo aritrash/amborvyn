@@ -43,3 +43,38 @@ pub fn inspect() {
     crate::uart_put_hex(mmfr0 & 0xF);
     crate::uart_puts("\n");
 }
+
+pub fn inspect_active() -> bool {
+    let (sctlr, tcr, mair, ttbr0) = unsafe {
+        let (sctlr, tcr, mair, ttbr0): (u64, u64, u64, u64);
+        core::arch::asm!(
+            "mrs {0}, SCTLR_EL1",
+            "mrs {1}, TCR_EL1",
+            "mrs {2}, MAIR_EL1",
+            "mrs {3}, TTBR0_EL1",
+            out(reg) sctlr,
+            out(reg) tcr,
+            out(reg) mair,
+            out(reg) ttbr0,
+            options(nomem, nostack, preserves_flags)
+        );
+        (sctlr, tcr, mair, ttbr0)
+    };
+
+    crate::uart_puts("\n[MMU] Active translation register inspection\n");
+    crate::uart_puts("[MMU] SCTLR_EL1: "); crate::uart_put_hex(sctlr);
+    crate::uart_puts("\n[MMU] TCR_EL1: "); crate::uart_put_hex(tcr);
+    crate::uart_puts("\n[MMU] MAIR_EL1: "); crate::uart_put_hex(mair);
+    crate::uart_puts("\n[MMU] TTBR0_EL1: "); crate::uart_put_hex(ttbr0);
+    crate::uart_puts("\n");
+
+    let enabled = sctlr & 1 != 0;
+
+    if enabled {
+        crate::uart_puts("[MMU] Translation enable: VERIFIED\n");
+    } else {
+        crate::uart_puts("[MMU] ERROR: Translation disabled\n");
+    }
+
+    enabled
+}

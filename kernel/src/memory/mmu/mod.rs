@@ -8,6 +8,10 @@ mod descriptors;
 mod registers;
 mod tables;
 mod tlb;
+mod tests;
+mod translation_test;
+
+pub use descriptors::PagePermissions;
 
 pub fn prepare() -> bool {
     crate::uart_puts("\n[MMU] Preparing initial translation tables...\n");
@@ -51,4 +55,24 @@ pub fn activate() -> bool {
     crate::uart_puts("[MMU] Virtual address translation is active\n");
 
     true
+}
+
+pub fn verify_accesses() -> bool {
+    tests::verify_accesses()
+}
+
+pub fn verify_non_identity_mapping() -> bool {
+    translation_test::run()
+}
+
+pub fn map_page(virtual_address: u64, physical_address: u64, permissions: PagePermissions) -> bool {
+    tables::map_page(virtual_address, physical_address, permissions)
+}
+
+pub fn unmap_page(virtual_address: u64) -> bool {
+    tables::unmap_page(virtual_address)
+}
+
+pub fn translate_address(virtual_address: u64) -> Option<u64> {
+    tables::translate_address(virtual_address)
 }

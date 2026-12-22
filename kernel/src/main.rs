@@ -146,6 +146,21 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
 
     crate::uart_puts("[KERNEL] UART operational after MMU activation.\n");
 
+    if !crate::arch::aarch64::mmu_diag::inspect_active() {
+        crate::uart_puts("[KERNEL] Active MMU verification failed.\n");
+        loop { core::hint::spin_loop(); }
+    }
+
+    if !crate::memory::mmu::verify_accesses() {
+        crate::uart_puts("[KERNEL] MMU memory access verification failed. Halting.\n");
+        loop { core::hint::spin_loop(); }
+    }
+
+    if !crate::memory::mmu::verify_non_identity_mapping() {
+        crate::uart_puts("[KERNEL] Non-identity translation verification failed. Halting.\n");
+        loop { core::hint::spin_loop(); }
+    }
+
     // Kernel banner and status messages
     uart_puts("\n");
     uart_puts("====================================\n");

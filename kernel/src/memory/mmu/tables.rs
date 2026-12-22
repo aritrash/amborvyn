@@ -12,6 +12,11 @@ const GIC_BASE: u64 = 0x0800_0000;
 const UART_BASE: u64 = 0x0900_0000;
 const VIRTIO_BASE: u64 = 0x0A00_0000;
 
+const MAX_TABLES: usize = 32;
+const ADDRESS_SPACE_SIZE: u64 = 1 << 39;
+const TEST_VIRTUAL_ADDRESS: u64 = 0x8000_0000;
+const PAGE_SIZE: u64 = descriptors::PAGE_SIZE;
+
 #[repr(C, align(4096))]
 struct TranslationTable {
     entries: [u64; TABLE_ENTRIES],
@@ -19,9 +24,91 @@ struct TranslationTable {
 
 static mut L1_TABLE: TranslationTable = TranslationTable { entries: [0; TABLE_ENTRIES] };
 static mut L2_DEVICE_TABLE: TranslationTable = TranslationTable { entries: [0; TABLE_ENTRIES] };
+static mut TABLE_POOL: [TranslationTable; MAX_TABLES] = [const { TranslationTable { entries: [0; TABLE_ENTRIES] } }; MAX_TABLES];
+static mut TABLE_POOL_USED: [bool; MAX_TABLES] = [false; MAX_TABLES];
 
 fn l2_index(address: u64) -> usize {
     ((address / L2_BLOCK_SIZE) % TABLE_ENTRIES as u64) as usize
+}
+
+fn l1_index(address: u64) -> usize {
+    ((address >> 30) & 0x1FF) as usize
+}
+
+fn l3_index(address: u64) -> usize {
+    ((address >> 12) & 0x1FF) as usize
+}
+
+unsafe fn allocate_table() -> Option<u64> {
+    let used = core::ptr::addr_of_mut!(TABLE_POOL_USED).cast::<bool>();
+    let pool = core::ptr::addr_of_mut!(TABLE_POOL);
+
+    for index in 0..MAX_TABLES {
+        let slot = unsafe { used.add(index) };
+        if unsafe { core::ptr::read_volatile(slot) } {
+            continue;
+        }
+
+        unsafe {
+            core::ptr::write_volatile(slot, true);
+            let table = pool.cast::<TranslationTable>().add(index);
+            core::ptr::write_bytes(table, 0, 1);
+            return Some(table as u64);
+        }
+    }
+
+    None
+}
+
+unsafe fn table_at(address: u64) -> *mut TranslationTable {
+    address as *mut TranslationTable
+}
+
+unsafe fn get_or_create_table(parent: *mut TranslationTable, index: usize) -> Option<*mut TranslationTable> {
+    let entry_pointer = unsafe { core::ptr::addr_of_mut!((*parent).entries[index]) };
+    let entry = unsafe { core::ptr::read_volatile(entry_pointer) };
+
+    if entry & 1 == 0 {
+        let address = unsafe { allocate_table()? };
+        unsafe { core::ptr::write_volatile(entry_pointer, descriptors::table_descriptor(address)) };
+        return Some(unsafe { table_at(address) });
+    }
+
+    if entry & 0b11 != 0b11 {
+        return None;
+    }
+
+    Some(unsafe { table_at(entry & descriptors::OUTPUT_ADDRESS_MASK) })
+}
+
+pub fn map_page(virtual_address: u64, physical_address: u64, permissions: descriptors::PagePermissions) -> bool {
+    if virtual_address >= ADDRESS_SPACE_SIZE || virtual_address & (PAGE_SIZE - 1) != 0 || physical_address & (PAGE_SIZE - 1) != 0 || physical_address & !descriptors::OUTPUT_ADDRESS_MASK != 0 {
+        return false;
+    }
+
+    unsafe {
+        let root = core::ptr::addr_of_mut!(L1_TABLE);
+        let l2 = match get_or_create_table(root, l1_index(virtual_address)) {
+            Some(table) => table,
+            None => return false,
+        };
+
+        let l3 = match get_or_create_table(l2, l2_index(virtual_address)) {
+            Some(table) => table,
+            None => return false,
+        };
+
+        let entry_pointer = core::ptr::addr_of_mut!((*l3).entries[l3_index(virtual_address)]);
+
+        if core::ptr::read_volatile(entry_pointer) != 0 {
+            return false;
+        }
+
+        core::ptr::write_volatile(entry_pointer, descriptors::ram_page(physical_address, permissions));
+    }
+
+    super::tlb::invalidate_all();
+    true
 }
 
 pub fn initialize() -> bool {
@@ -148,4 +235,89 @@ pub fn validate() -> bool {
 
 pub fn root_address() -> u64 {
     core::ptr::addr_of!(L1_TABLE) as u64
+}
+
+pub fn map_test_page(physical_address: u64) -> bool {
+    map_page(TEST_VIRTUAL_ADDRESS, physical_address, descriptors::PagePermissions::KernelReadWrite)
+}
+
+pub fn unmap_test_page() -> bool {
+    unmap_page(TEST_VIRTUAL_ADDRESS)
+}
+
+pub const fn test_virtual_address() -> u64 {
+    TEST_VIRTUAL_ADDRESS
+}
+
+pub fn translate_address(virtual_address: u64) -> Option<u64> {
+    if virtual_address >= ADDRESS_SPACE_SIZE {
+        return None;
+    }
+
+    unsafe {
+        let root = core::ptr::addr_of!(L1_TABLE);
+        let l1_entry = core::ptr::read_volatile(core::ptr::addr_of!((*root).entries[l1_index(virtual_address)]));
+
+        if l1_entry & 1 == 0 {
+            return None;
+        }
+
+        if l1_entry & 0b11 == 0b01 {
+            return Some((l1_entry & descriptors::L1_BLOCK_ADDRESS_MASK) | (virtual_address & (descriptors::L1_BLOCK_SIZE - 1)));
+        }
+
+        let l2 = table_at(l1_entry & descriptors::OUTPUT_ADDRESS_MASK);
+        let l2_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l2).entries[l2_index(virtual_address)]));
+
+        if l2_entry & 1 == 0 {
+            return None;
+        }
+
+        if l2_entry & 0b11 == 0b01 {
+            return Some((l2_entry & descriptors::L2_BLOCK_ADDRESS_MASK) | (virtual_address & (descriptors::L2_BLOCK_SIZE - 1)));
+        }
+
+        let l3 = table_at(l2_entry & descriptors::OUTPUT_ADDRESS_MASK);
+        let l3_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l3).entries[l3_index(virtual_address)]));
+
+        if l3_entry & 0b11 != 0b11 {
+            return None;
+        }
+
+        Some((l3_entry & descriptors::OUTPUT_ADDRESS_MASK) | (virtual_address & (PAGE_SIZE - 1)))
+    }
+}
+
+pub fn unmap_page(virtual_address: u64) -> bool {
+    if virtual_address >= ADDRESS_SPACE_SIZE || virtual_address & (PAGE_SIZE - 1) != 0 {
+        return false;
+    }
+
+    unsafe {
+        let root = core::ptr::addr_of_mut!(L1_TABLE);
+        let l1_entry = core::ptr::read_volatile(core::ptr::addr_of!((*root).entries[l1_index(virtual_address)]));
+
+        if l1_entry & 0b11 != 0b11 {
+            return false;
+        }
+
+        let l2 = table_at(l1_entry & descriptors::OUTPUT_ADDRESS_MASK);
+        let l2_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l2).entries[l2_index(virtual_address)]));
+
+        if l2_entry & 0b11 != 0b11 {
+            return false;
+        }
+
+        let l3 = table_at(l2_entry & descriptors::OUTPUT_ADDRESS_MASK);
+        let entry_pointer = core::ptr::addr_of_mut!((*l3).entries[l3_index(virtual_address)]);
+
+        if core::ptr::read_volatile(entry_pointer) & 0b11 != 0b11 {
+            return false;
+        }
+
+        core::ptr::write_volatile(entry_pointer, 0);
+    }
+
+    super::tlb::invalidate_all();
+    true
 }
