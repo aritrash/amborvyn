@@ -132,6 +132,20 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
     boot_progress.complete(boot::progress::BootStage::ExceptionSubsystem);
     boot_progress.complete(boot::progress::BootStage::UartInitialization);
 
+    crate::arch::aarch64::mmu_diag::inspect();
+
+    if !crate::memory::mmu::prepare() {
+        crate::uart_puts("[KERNEL] MMU preparation failed. Halting.\n");
+        loop { core::hint::spin_loop(); }
+    }
+
+    if !crate::memory::mmu::activate() {
+        crate::uart_puts("[KERNEL] MMU activation failed. Halting.\n");
+        loop { core::hint::spin_loop(); }
+    }
+
+    crate::uart_puts("[KERNEL] UART operational after MMU activation.\n");
+
     // Kernel banner and status messages
     uart_puts("\n");
     uart_puts("====================================\n");

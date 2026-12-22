@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 fdt = "=0.1.5"
+the-memblock = "=0.3.0"
+the-buddy-system = "=0.2.0"
