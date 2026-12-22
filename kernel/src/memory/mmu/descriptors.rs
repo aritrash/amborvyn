@@ -65,3 +65,7 @@ pub const fn device_block(address: u64) -> u64 {
 pub const fn ram_page(address: u64, permissions: PagePermissions) -> u64 {
     (address & OUTPUT_ADDRESS_MASK) | VALID | TABLE | (ATTR_NORMAL << ATTR_INDEX_SHIFT) | page_access_permissions(permissions) | INNER_SHAREABLE | ACCESS_FLAG | page_execute_permissions(permissions)
 }
+
+pub const fn ram_l2_block(address: u64) -> u64 {
+    (address & L2_BLOCK_ADDRESS_MASK) | VALID | BLOCK | (ATTR_NORMAL << ATTR_INDEX_SHIFT) | INNER_SHAREABLE | ACCESS_FLAG | PXN | UXN
+}

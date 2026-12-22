@@ -151,3 +151,15 @@ pub unsafe fn free_page(address: u64) -> bool {
     let allocator = unsafe { &mut *core::ptr::addr_of_mut!(ALLOCATOR) };
     allocator.free_pages(address, 0).is_ok()
 }
+
+/*
+ * Return the current number of free physical pages.
+ *
+ * SAFETY:
+ * The allocator must be initialized, and calls must be serialized with
+ * allocation and deallocation operations.
+ */
+pub unsafe fn free_pages() -> u64 {
+    let allocator = unsafe { &*core::ptr::addr_of!(ALLOCATOR) };
+    allocator.nr_free() as u64
+}

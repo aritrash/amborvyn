@@ -127,5 +127,30 @@ pub fn initialize(fdt_address: usize) {
     crate::uart_put_hex(available_bytes.unwrap_or(0));
     crate::uart_puts(" bytes\n");
 
+    crate::uart_puts("  Text: ");
+    crate::uart_put_hex(layout.text_start);
+    crate::uart_puts(" - ");
+    crate::uart_put_hex(layout.text_end);
+    crate::uart_puts("\n");
+
+    crate::uart_puts("  Read-only data: ");
+    crate::uart_put_hex(layout.rodata_start);
+    crate::uart_puts(" - ");
+    crate::uart_put_hex(layout.rodata_end);
+    crate::uart_puts("\n");
+
+    crate::uart_puts("  Writable data: ");
+    crate::uart_put_hex(layout.data_start);
+    crate::uart_puts(" - ");
+    crate::uart_put_hex(layout.data_end);
+    crate::uart_puts("\n");
+
+    if !layout::validate(&layout) {
+        crate::uart_puts("[MEMORY] ERROR: Invalid kernel section layout\n");
+        loop {
+            unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+        }
+    }
+
     crate::uart_puts("[MEMORY] Early physical memory map initialized successfully\n");
 }

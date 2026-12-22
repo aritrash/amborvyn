@@ -22,13 +22,14 @@ fn report(name: &str, passed: bool) {
 }
 
 fn verify_transactional_allocation(physical_address: u64) -> bool {
-    crate::uart_puts("\n[MMU] Testing transactional page-table allocation...\n");
+    crate::uart_puts("\n[MMU] Testing buddy-backed page-table allocation...\n");
 
     const BASE: u64 = 0x8000_0000;
-    const EXHAUSTION_ADDRESS: u64 = 0xC000_0000;
+    const SECOND_L1_ADDRESS: u64 = 0xC000_0000;
     const MAPPINGS: usize = 30;
     const L2_STRIDE: u64 = 0x20_0000;
 
+    let free_before = unsafe { buddy::free_pages() };
     let mut mapped = 0;
 
     for index in 0..MAPPINGS {
@@ -41,42 +42,35 @@ fn verify_transactional_allocation(physical_address: u64) -> bool {
         mapped += 1;
     }
 
-    let fill_passed = mapped == MAPPINGS;
-    report("Page-table pool filled", fill_passed);
+    let mappings_passed = mapped == MAPPINGS;
+    report("Multiple dynamically allocated L3 tables", mappings_passed);
 
-    if !fill_passed {
-        for index in 0..mapped {
-            super::unmap_page(BASE + index as u64 * L2_STRIDE);
-        }
-        return false;
+    let second_l1_mapped = mappings_passed && super::map_page(SECOND_L1_ADDRESS, physical_address, PagePermissions::KernelReadWrite);
+    report("Dynamic L2 allocation", second_l1_mapped);
+
+    let allocation_passed = mappings_passed && second_l1_mapped;
+    let allocated_pages = free_before.checked_sub(unsafe { buddy::free_pages() });
+    let accounting_passed = allocation_passed && allocated_pages == Some((MAPPINGS + 3) as u64);
+    report("Buddy allocation accounting", accounting_passed);
+
+    let mut cleanup_passed = true;
+
+    if second_l1_mapped {
+        cleanup_passed &= super::unmap_page(SECOND_L1_ADDRESS);
     }
 
-    // This needs two new tables, but only one pool slot remains.
-    let exhaustion_rejected = !super::map_page(EXHAUSTION_ADDRESS, physical_address, PagePermissions::KernelReadWrite);
-    let rollback_passed = exhaustion_rejected && super::translate_address(EXHAUSTION_ADDRESS).is_none();
-
-    report("Partial allocation rollback", rollback_passed);
-
-    // Free one L3 table, leaving two reusable pool slots.
-    let released = super::unmap_page(BASE);
-    let reuse_mapped = released && super::map_page(EXHAUSTION_ADDRESS, physical_address, PagePermissions::KernelReadWrite);
-    let reuse_passed = released && reuse_mapped && super::translate_address(EXHAUSTION_ADDRESS) == Some(physical_address);
-
-    report("Released table slots reused", reuse_passed);
-
-    if reuse_mapped {
-        super::unmap_page(EXHAUSTION_ADDRESS);
+    for index in 0..mapped {
+        cleanup_passed &= super::unmap_page(BASE + index as u64 * L2_STRIDE);
     }
 
-    for index in 1..MAPPINGS {
-        super::unmap_page(BASE + index as u64 * L2_STRIDE);
-    }
+    let free_after = unsafe { buddy::free_pages() };
+    let reclamation_passed = cleanup_passed && free_after == free_before;
+    report("Page-table reclamation restores physical pages", reclamation_passed);
 
-    let cleanup_passed = super::translate_address(EXHAUSTION_ADDRESS).is_none() && super::translate_address(BASE + L2_STRIDE).is_none();
+    let mappings_removed = super::translate_address(SECOND_L1_ADDRESS).is_none() && super::translate_address(BASE).is_none() && super::translate_address(BASE + (MAPPINGS - 1) as u64 * L2_STRIDE).is_none();
+    report("Dynamic mapping cleanup", mappings_removed);
 
-    report("Exhaustion test cleanup", cleanup_passed);
-
-    fill_passed && rollback_passed && reuse_passed && cleanup_passed
+    allocation_passed && accounting_passed && reclamation_passed && mappings_removed
 }
 
 pub fn run() -> bool {

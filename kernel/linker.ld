@@ -10,8 +10,10 @@ SECTIONS
     . = 0x40200000;
     __kernel_start = .;
 
-    .text : ALIGN(16)
+    .text : ALIGN(4096)
     {
+        __text_start = .;
+
         KEEP(*(.text.boot))
 
         . = ALIGN(2048);
@@ -20,29 +22,44 @@ SECTIONS
         __vectors_end = .;
 
         *(.text .text.*)
+
+        . = ALIGN(4096);
+        __text_end = .;
     }
 
-    .rodata : ALIGN(16)
+    .rodata : ALIGN(4096)
     {
+        __rodata_start = .;
+
         KEEP(*(.rodata.splash))
         *(.rodata .rodata.*)
+
+        . = ALIGN(4096);
+        __rodata_end = .;
     }
 
-    .data : ALIGN(16)
+    .data : ALIGN(4096)
     {
+        __data_start = .;
+
         *(.data .data.*)
+
+        . = ALIGN(4096);
+        __data_end = .;
     }
 
-    .bss (NOLOAD) : ALIGN(16)
+    .bss (NOLOAD) : ALIGN(4096)
     {
         __bss_start = .;
+
         *(.bss .bss.*)
         *(COMMON)
-        . = ALIGN(16);
+
+        . = ALIGN(4096);
         __bss_end = .;
     }
 
-    .stack (NOLOAD) : ALIGN(16)
+    .stack (NOLOAD) : ALIGN(4096)
     {
         __stack_bottom = .;
         . += 0x10000;
@@ -51,4 +68,17 @@ SECTIONS
 
     . = ALIGN(4096);
     __kernel_end = .;
+
+    ASSERT((__text_start & 0xFFF) == 0, ".text start is not page aligned")
+    ASSERT((__text_end & 0xFFF) == 0, ".text end is not page aligned")
+    ASSERT((__rodata_start & 0xFFF) == 0, ".rodata start is not page aligned")
+    ASSERT((__rodata_end & 0xFFF) == 0, ".rodata end is not page aligned")
+    ASSERT((__data_start & 0xFFF) == 0, ".data start is not page aligned")
+    ASSERT((__data_end & 0xFFF) == 0, ".data end is not page aligned")
+    ASSERT((__bss_start & 0xFFF) == 0, ".bss start is not page aligned")
+    ASSERT((__bss_end & 0xFFF) == 0, ".bss end is not page aligned")
+    ASSERT((__stack_bottom & 0xFFF) == 0, "Stack bottom is not page aligned")
+    ASSERT((__stack_top & 0xFFF) == 0, "Stack top is not page aligned")
+    ASSERT(__vectors_start >= __text_start, "Vector table precedes text")
+    ASSERT(__vectors_end <= __text_end, "Vector table exceeds text")
 }
