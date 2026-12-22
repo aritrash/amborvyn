@@ -60,6 +60,45 @@ unsafe fn allocate_table() -> Option<u64> {
     None
 }
 
+fn pool_index(address: u64) -> Option<usize> {
+    let base = core::ptr::addr_of!(TABLE_POOL) as u64;
+    let table_size = core::mem::size_of::<TranslationTable>() as u64;
+    let offset = address.checked_sub(base)?;
+
+    if offset >= table_size * MAX_TABLES as u64 || offset % table_size != 0 {
+        return None;
+    }
+
+    Some((offset / table_size) as usize)
+}
+
+unsafe fn release_table(address: u64) -> bool {
+    let index = match pool_index(address) {
+        Some(index) => index,
+        None => return false,
+    };
+
+    let used = core::ptr::addr_of_mut!(TABLE_POOL_USED).cast::<bool>();
+    let slot = unsafe { used.add(index) };
+
+    if !unsafe { core::ptr::read_volatile(slot) } {
+        return false;
+    }
+
+    unsafe { core::ptr::write_volatile(slot, false); }
+    true
+}
+
+unsafe fn table_is_empty(table: *const TranslationTable) -> bool {
+    for index in 0..TABLE_ENTRIES {
+        if unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*table).entries[index])) } != 0 {
+            return false;
+        }
+    }
+
+    true
+}
+
 unsafe fn table_at(address: u64) -> *mut TranslationTable {
     address as *mut TranslationTable
 }
@@ -88,23 +127,72 @@ pub fn map_page(virtual_address: u64, physical_address: u64, permissions: descri
 
     unsafe {
         let root = core::ptr::addr_of_mut!(L1_TABLE);
-        let l2 = match get_or_create_table(root, l1_index(virtual_address)) {
-            Some(table) => table,
-            None => return false,
+        let l1_slot = core::ptr::addr_of_mut!((*root).entries[l1_index(virtual_address)]);
+        let mut allocated_l2 = None;
+        let mut allocated_l3 = None;
+
+        let l1_entry = core::ptr::read_volatile(l1_slot);
+
+        let l2 = if l1_entry == 0 {
+            let address = match allocate_table() {
+                Some(address) => address,
+                None => return false,
+            };
+
+            allocated_l2 = Some(address);
+            core::ptr::write_volatile(l1_slot, descriptors::table_descriptor(address));
+            table_at(address)
+        } else if l1_entry & 0b11 == 0b11 {
+            table_at(l1_entry & descriptors::OUTPUT_ADDRESS_MASK)
+        } else {
+            return false;
         };
 
-        let l3 = match get_or_create_table(l2, l2_index(virtual_address)) {
-            Some(table) => table,
-            None => return false,
+        let l2_slot = core::ptr::addr_of_mut!((*l2).entries[l2_index(virtual_address)]);
+        let l2_entry = core::ptr::read_volatile(l2_slot);
+
+        let l3 = if l2_entry == 0 {
+            let address = match allocate_table() {
+                Some(address) => address,
+                None => {
+                    if let Some(l2_address) = allocated_l2 {
+                        core::ptr::write_volatile(l1_slot, 0);
+                        release_table(l2_address);
+                    }
+                    return false;
+                }
+            };
+
+            allocated_l3 = Some(address);
+            core::ptr::write_volatile(l2_slot, descriptors::table_descriptor(address));
+            table_at(address)
+        } else if l2_entry & 0b11 == 0b11 {
+            table_at(l2_entry & descriptors::OUTPUT_ADDRESS_MASK)
+        } else {
+            if let Some(l2_address) = allocated_l2 {
+                core::ptr::write_volatile(l1_slot, 0);
+                release_table(l2_address);
+            }
+            return false;
         };
 
-        let entry_pointer = core::ptr::addr_of_mut!((*l3).entries[l3_index(virtual_address)]);
+        let l3_slot = core::ptr::addr_of_mut!((*l3).entries[l3_index(virtual_address)]);
 
-        if core::ptr::read_volatile(entry_pointer) != 0 {
+        if core::ptr::read_volatile(l3_slot) != 0 {
+            if let Some(l3_address) = allocated_l3 {
+                core::ptr::write_volatile(l2_slot, 0);
+                release_table(l3_address);
+            }
+
+            if let Some(l2_address) = allocated_l2 {
+                core::ptr::write_volatile(l1_slot, 0);
+                release_table(l2_address);
+            }
+
             return false;
         }
 
-        core::ptr::write_volatile(entry_pointer, descriptors::ram_page(physical_address, permissions));
+        core::ptr::write_volatile(l3_slot, descriptors::ram_page(physical_address, permissions));
     }
 
     super::tlb::invalidate_all();
@@ -293,6 +381,9 @@ pub fn unmap_page(virtual_address: u64) -> bool {
         return false;
     }
 
+    let mut reclaim_l3 = None;
+    let mut reclaim_l2 = None;
+
     unsafe {
         let root = core::ptr::addr_of_mut!(L1_TABLE);
         let l1_entry = core::ptr::read_volatile(core::ptr::addr_of!((*root).entries[l1_index(virtual_address)]));
@@ -301,14 +392,16 @@ pub fn unmap_page(virtual_address: u64) -> bool {
             return false;
         }
 
-        let l2 = table_at(l1_entry & descriptors::OUTPUT_ADDRESS_MASK);
+        let l2_address = l1_entry & descriptors::OUTPUT_ADDRESS_MASK;
+        let l2 = table_at(l2_address);
         let l2_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l2).entries[l2_index(virtual_address)]));
 
         if l2_entry & 0b11 != 0b11 {
             return false;
         }
 
-        let l3 = table_at(l2_entry & descriptors::OUTPUT_ADDRESS_MASK);
+        let l3_address = l2_entry & descriptors::OUTPUT_ADDRESS_MASK;
+        let l3 = table_at(l3_address);
         let entry_pointer = core::ptr::addr_of_mut!((*l3).entries[l3_index(virtual_address)]);
 
         if core::ptr::read_volatile(entry_pointer) & 0b11 != 0b11 {
@@ -316,8 +409,30 @@ pub fn unmap_page(virtual_address: u64) -> bool {
         }
 
         core::ptr::write_volatile(entry_pointer, 0);
+
+        if table_is_empty(l3) && pool_index(l3_address).is_some() {
+            core::ptr::write_volatile(core::ptr::addr_of_mut!((*l2).entries[l2_index(virtual_address)]), 0);
+            reclaim_l3 = Some(l3_address);
+
+            if table_is_empty(l2) && pool_index(l2_address).is_some() {
+                core::ptr::write_volatile(core::ptr::addr_of_mut!((*root).entries[l1_index(virtual_address)]), 0);
+                reclaim_l2 = Some(l2_address);
+            }
+        }
     }
 
+    // Remove cached translations before making table memory reusable.
     super::tlb::invalidate_all();
+
+    unsafe {
+        if let Some(address) = reclaim_l3 {
+            release_table(address);
+        }
+
+        if let Some(address) = reclaim_l2 {
+            release_table(address);
+        }
+    }
+
     true
 }

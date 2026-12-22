@@ -21,6 +21,64 @@ fn report(name: &str, passed: bool) {
     crate::uart_puts(if passed { ": PASSED\n" } else { ": FAILED\n" });
 }
 
+fn verify_transactional_allocation(physical_address: u64) -> bool {
+    crate::uart_puts("\n[MMU] Testing transactional page-table allocation...\n");
+
+    const BASE: u64 = 0x8000_0000;
+    const EXHAUSTION_ADDRESS: u64 = 0xC000_0000;
+    const MAPPINGS: usize = 30;
+    const L2_STRIDE: u64 = 0x20_0000;
+
+    let mut mapped = 0;
+
+    for index in 0..MAPPINGS {
+        let address = BASE + index as u64 * L2_STRIDE;
+
+        if !super::map_page(address, physical_address, PagePermissions::KernelReadWrite) {
+            break;
+        }
+
+        mapped += 1;
+    }
+
+    let fill_passed = mapped == MAPPINGS;
+    report("Page-table pool filled", fill_passed);
+
+    if !fill_passed {
+        for index in 0..mapped {
+            super::unmap_page(BASE + index as u64 * L2_STRIDE);
+        }
+        return false;
+    }
+
+    // This needs two new tables, but only one pool slot remains.
+    let exhaustion_rejected = !super::map_page(EXHAUSTION_ADDRESS, physical_address, PagePermissions::KernelReadWrite);
+    let rollback_passed = exhaustion_rejected && super::translate_address(EXHAUSTION_ADDRESS).is_none();
+
+    report("Partial allocation rollback", rollback_passed);
+
+    // Free one L3 table, leaving two reusable pool slots.
+    let released = super::unmap_page(BASE);
+    let reuse_mapped = released && super::map_page(EXHAUSTION_ADDRESS, physical_address, PagePermissions::KernelReadWrite);
+    let reuse_passed = released && reuse_mapped && super::translate_address(EXHAUSTION_ADDRESS) == Some(physical_address);
+
+    report("Released table slots reused", reuse_passed);
+
+    if reuse_mapped {
+        super::unmap_page(EXHAUSTION_ADDRESS);
+    }
+
+    for index in 1..MAPPINGS {
+        super::unmap_page(BASE + index as u64 * L2_STRIDE);
+    }
+
+    let cleanup_passed = super::translate_address(EXHAUSTION_ADDRESS).is_none() && super::translate_address(BASE + L2_STRIDE).is_none();
+
+    report("Exhaustion test cleanup", cleanup_passed);
+
+    fill_passed && rollback_passed && reuse_passed && cleanup_passed
+}
+
 pub fn run() -> bool {
     crate::uart_puts("\n[MMU] Starting general-purpose mapping tests...\n");
 
@@ -153,6 +211,23 @@ pub fn run() -> bool {
         if mapped_2 { super::unmap_page(TEST_VIRTUAL_ADDRESS_2); }
         if mapped_3 { super::unmap_page(TEST_VIRTUAL_ADDRESS_3); }
     }
+
+    let reuse_virtual_1 = 0x8040_0000;
+    let reuse_virtual_2 = 0x8040_1000;
+
+    let reuse_mapped_1 = super::map_page(reuse_virtual_1, physical_1, PagePermissions::KernelReadWrite);
+    let reuse_mapped_2 = reuse_mapped_1 && super::map_page(reuse_virtual_2, physical_2, PagePermissions::KernelReadWrite);
+
+    let reuse_unmapped_1 = reuse_mapped_1 && super::unmap_page(reuse_virtual_1);
+    let reuse_unmapped_2 = reuse_mapped_2 && super::unmap_page(reuse_virtual_2);
+
+    let reuse_passed = reuse_mapped_1 && reuse_mapped_2 && reuse_unmapped_1 && reuse_unmapped_2;
+
+    report("Intermediate table reclamation and reuse", reuse_passed);
+    passed &= reuse_passed;
+
+    let transactional_passed = verify_transactional_allocation(physical_1);
+    passed &= transactional_passed;
 
     unsafe {
         buddy::free_page(physical_1);
