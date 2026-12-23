@@ -28,6 +28,7 @@ pub const REG_CONFIG: usize = 0x100;
 
 pub const VIRTIO_MAGIC: u32 = 0x74726976;
 pub const VIRTIO_VERSION_LEGACY: u32 = 1;
+pub const VIRTIO_DEVICE_BLOCK: u32 = 2;
 pub const VIRTIO_DEVICE_GPU: u32 = 16;
 
 pub const STATUS_ACKNOWLEDGE: u32 = 1;
@@ -78,11 +79,9 @@ impl VirtioMmioDevice {
             return Err(VirtioError::InvalidDevice);
         }
 
-        crate::uart_puts("[VIRTIO] Resetting device...\n");
         self.write(REG_STATUS, 0);
 
         let mut reset_complete = false;
-
         for _ in 0..100_000 {
             if self.read(REG_STATUS) == 0 {
                 reset_complete = true;
@@ -97,15 +96,7 @@ impl VirtioMmioDevice {
         self.update_status(STATUS_ACKNOWLEDGE);
         self.update_status(STATUS_DRIVER);
 
-        crate::uart_puts("[VIRTIO] Reading device features...\n");
         let device_features = self.read(REG_DEVICE_FEATURES);
-
-        crate::uart_puts("[VIRTIO] Device features: ");
-        crate::uart_put_hex(device_features as u64);
-        crate::uart_puts("\n[VIRTIO] Driver features: ");
-        crate::uart_put_hex(driver_features as u64);
-        crate::uart_puts("\n");
-
         if driver_features & !device_features != 0 {
             self.update_status(STATUS_FAILED);
             return Err(VirtioError::UnsupportedFeatures);
@@ -119,22 +110,17 @@ impl VirtioMmioDevice {
             return Err(VirtioError::FeatureNegotiationFailed);
         }
 
-        crate::uart_puts("[VIRTIO] Feature negotiation accepted\n");
         Ok(())
     }
 
     pub fn mark_driver_ready(&self) -> Result<(), VirtioError> {
         let status = self.read(REG_STATUS);
-
         if status & STATUS_FEATURES_OK == 0 || status & STATUS_FAILED != 0 {
             return Err(VirtioError::DriverNotReady);
         }
 
         self.write(REG_STATUS, status | STATUS_DRIVER_OK);
-
-        let final_status = self.read(REG_STATUS);
-
-        if final_status & STATUS_DRIVER_OK == 0 {
+        if self.read(REG_STATUS) & STATUS_DRIVER_OK == 0 {
             return Err(VirtioError::DriverNotReady);
         }
 
@@ -151,7 +137,6 @@ fn read_device(slot: usize) -> Option<VirtioMmioDevice> {
     }
 
     let device_id = read(REG_DEVICE_ID);
-
     if device_id == 0 {
         return None;
     }
@@ -165,15 +150,17 @@ fn read_device(slot: usize) -> Option<VirtioMmioDevice> {
     })
 }
 
-pub fn probe() -> Option<VirtioMmioDevice> {
-    crate::uart_puts("\n[VIRTIO] Scanning MMIO transports...\n");
-
-    let mut gpu = None;
+pub fn probe_device(device_id: u32) -> Option<VirtioMmioDevice> {
+    crate::uart_puts("[VIRTIO] Searching for device ID ");
+    crate::uart_put_hex(device_id as u64);
+    crate::uart_puts("...\n");
 
     for slot in 0..VIRTIO_MMIO_SLOTS {
-        let Some(device) = read_device(slot) else {
+        let Some(device) = read_device(slot) else { continue };
+
+        if device.version != VIRTIO_VERSION_LEGACY || device.device_id != device_id {
             continue;
-        };
+        }
 
         crate::uart_puts("[VIRTIO] Device detected: slot ");
         crate::uart_put_hex(device.slot as u64);
@@ -183,20 +170,20 @@ pub fn probe() -> Option<VirtioMmioDevice> {
         crate::uart_put_hex(device.version as u64);
         crate::uart_puts("\n");
 
-        if device.version != VIRTIO_VERSION_LEGACY {
-            crate::uart_puts("[VIRTIO] Unsupported transport version\n");
-            continue;
-        }
-
-        if device.device_id == VIRTIO_DEVICE_GPU {
-            crate::uart_puts("[VIRTIO] GPU detected\n");
-            gpu = Some(device);
-        }
+        return Some(device);
     }
 
-    if gpu.is_none() {
+    None
+}
+
+pub fn probe() -> Option<VirtioMmioDevice> {
+    let device = probe_device(VIRTIO_DEVICE_GPU);
+
+    if device.is_some() {
+        crate::uart_puts("[VIRTIO] GPU detected\n");
+    } else {
         crate::uart_puts("[VIRTIO] No supported GPU found\n");
     }
 
-    gpu
+    device
 }

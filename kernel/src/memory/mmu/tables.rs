@@ -20,8 +20,12 @@ struct TranslationTable {
     entries: [u64; TABLE_ENTRIES],
 }
 
-static mut L1_TABLE: TranslationTable = TranslationTable { entries: [0; TABLE_ENTRIES] };
-static mut L2_DEVICE_TABLE: TranslationTable = TranslationTable { entries: [0; TABLE_ENTRIES] };
+static mut L1_TABLE: TranslationTable = TranslationTable {
+    entries: [0; TABLE_ENTRIES],
+};
+static mut L2_DEVICE_TABLE: TranslationTable = TranslationTable {
+    entries: [0; TABLE_ENTRIES],
+};
 static mut RAM_L2_TABLE_ADDRESS: u64 = 0;
 
 fn l2_index(address: u64) -> usize {
@@ -36,7 +40,10 @@ fn l3_index(address: u64) -> usize {
     ((address >> 12) & 0x1FF) as usize
 }
 
-fn kernel_page_permissions(address: u64, layout: &crate::memory::layout::KernelLayout) -> descriptors::PagePermissions {
+fn kernel_page_permissions(
+    address: u64,
+    layout: &crate::memory::layout::KernelLayout,
+) -> descriptors::PagePermissions {
     if address >= layout.text_start && address < layout.text_end {
         descriptors::PagePermissions::KernelReadOnlyExecute
     } else if address >= layout.rodata_start && address < layout.rodata_end {
@@ -50,7 +57,9 @@ unsafe fn allocate_table() -> Option<u64> {
     let address = unsafe { crate::memory::buddy::allocate_page()? };
 
     if address & (PAGE_SIZE - 1) != 0 {
-        unsafe { crate::memory::buddy::free_page(address); }
+        unsafe {
+            crate::memory::buddy::free_page(address);
+        }
         return None;
     }
 
@@ -89,8 +98,14 @@ unsafe fn table_at(address: u64) -> *mut TranslationTable {
  * All tables are allocated and populated before their descriptors are published.
  * If allocation fails, every previously allocated table is returned to the buddy allocator.
  */
-fn install_kernel_l3_tables(ram_l2_address: u64, layout: &crate::memory::layout::KernelLayout) -> bool {
-    if layout.start < RAM_BASE || layout.end > RAM_BASE + L1_BLOCK_SIZE || layout.start >= layout.end {
+fn install_kernel_l3_tables(
+    ram_l2_address: u64,
+    layout: &crate::memory::layout::KernelLayout,
+) -> bool {
+    if layout.start < RAM_BASE
+        || layout.end > RAM_BASE + L1_BLOCK_SIZE
+        || layout.start >= layout.end
+    {
         crate::uart_puts("[MMU] Kernel image lies outside the supported RAM mapping\n");
         return false;
     }
@@ -125,7 +140,9 @@ fn install_kernel_l3_tables(ram_l2_address: u64, layout: &crate::memory::layout:
                 crate::uart_puts("[MMU] L3 allocation failed; rolling back allocated tables\n");
 
                 for allocated in addresses[..index].iter().copied() {
-                    unsafe { release_table(allocated); }
+                    unsafe {
+                        release_table(allocated);
+                    }
                 }
 
                 return false;
@@ -141,7 +158,10 @@ fn install_kernel_l3_tables(ram_l2_address: u64, layout: &crate::memory::layout:
             let descriptor = descriptors::ram_page(physical_address, permissions);
 
             unsafe {
-                core::ptr::write_volatile(core::ptr::addr_of_mut!((*table).entries[page_index]), descriptor);
+                core::ptr::write_volatile(
+                    core::ptr::addr_of_mut!((*table).entries[page_index]),
+                    descriptor,
+                );
             }
         }
 
@@ -172,13 +192,23 @@ fn install_kernel_l3_tables(ram_l2_address: u64, layout: &crate::memory::layout:
     crate::uart_put_hex((table_count * TABLE_ENTRIES) as u64);
     crate::uart_puts(" page descriptors)\n");
 
-    crate::uart_puts("[MMU] Kernel permissions: .text=RO+X, .rodata=RO+XN, .data/.bss/.stack=RW+XN\n");
+    crate::uart_puts(
+        "[MMU] Kernel permissions: .text=RO+X, .rodata=RO+XN, .data/.bss/.stack=RW+XN\n",
+    );
 
     true
 }
 
-pub fn map_page(virtual_address: u64, physical_address: u64, permissions: descriptors::PagePermissions) -> bool {
-    if virtual_address >= ADDRESS_SPACE_SIZE || virtual_address & (PAGE_SIZE - 1) != 0 || physical_address & (PAGE_SIZE - 1) != 0 || physical_address & !descriptors::OUTPUT_ADDRESS_MASK != 0 {
+pub fn map_page(
+    virtual_address: u64,
+    physical_address: u64,
+    permissions: descriptors::PagePermissions,
+) -> bool {
+    if virtual_address >= ADDRESS_SPACE_SIZE
+        || virtual_address & (PAGE_SIZE - 1) != 0
+        || physical_address & (PAGE_SIZE - 1) != 0
+        || physical_address & !descriptors::OUTPUT_ADDRESS_MASK != 0
+    {
         return false;
     }
 
@@ -249,7 +279,10 @@ pub fn map_page(virtual_address: u64, physical_address: u64, permissions: descri
             return false;
         }
 
-        core::ptr::write_volatile(l3_slot, descriptors::ram_page(physical_address, permissions));
+        core::ptr::write_volatile(
+            l3_slot,
+            descriptors::ram_page(physical_address, permissions),
+        );
     }
 
     super::tlb::invalidate_all();
@@ -277,11 +310,17 @@ pub fn initialize() -> bool {
         }
 
         // Install the permanent device mapping hierarchy.
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*l1).entries[0]), descriptors::table_descriptor(l2_address));
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*l1).entries[0]),
+            descriptors::table_descriptor(l2_address),
+        );
 
         for address in [GIC_BASE, UART_BASE, VIRTIO_BASE] {
             let index = l2_index(address);
-            core::ptr::write_volatile(core::ptr::addr_of_mut!((*l2).entries[index]), descriptors::device_block(address));
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!((*l2).entries[index]),
+                descriptors::device_block(address),
+            );
         }
 
         crate::uart_puts("[MMU] L1 table: ");
@@ -310,7 +349,10 @@ pub fn initialize() -> bool {
         for index in 0..TABLE_ENTRIES {
             let address = RAM_BASE + index as u64 * L2_BLOCK_SIZE;
 
-            core::ptr::write_volatile(core::ptr::addr_of_mut!((*ram_l2).entries[index]), descriptors::ram_l2_block(address));
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!((*ram_l2).entries[index]),
+                descriptors::ram_l2_block(address),
+            );
         }
 
         crate::uart_puts("[MMU] RAM L2 table allocated: ");
@@ -320,15 +362,23 @@ pub fn initialize() -> bool {
         // Refine the kernel-containing blocks before publishing the RAM hierarchy.
         let layout = crate::memory::layout::current();
 
-        if !crate::memory::layout::validate(&layout) || !install_kernel_l3_tables(ram_l2_address, &layout) {
+        if !crate::memory::layout::validate(&layout)
+            || !install_kernel_l3_tables(ram_l2_address, &layout)
+        {
             crate::uart_puts("[MMU] Kernel mapping construction failed; releasing RAM L2 table\n");
             let _ = release_table(ram_l2_address);
             return false;
         }
 
         // Publish the complete RAM hierarchy only after successful construction.
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*l1).entries[1]), descriptors::table_descriptor(ram_l2_address));
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(RAM_L2_TABLE_ADDRESS), ram_l2_address);
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*l1).entries[1]),
+            descriptors::table_descriptor(ram_l2_address),
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(RAM_L2_TABLE_ADDRESS),
+            ram_l2_address,
+        );
 
         crate::uart_puts("[MMU] RAM L1 descriptor installed successfully\n");
         crate::uart_puts("[MMU] RAM identity map: ");
@@ -356,7 +406,8 @@ pub fn validate() -> bool {
         let l1_entry_1 = core::ptr::read_volatile(core::ptr::addr_of!((*l1).entries[1]));
 
         // Verify the permanent device table descriptor.
-        if l1_entry_0 & 0b11 != 0b11 || l1_entry_0 & descriptors::OUTPUT_ADDRESS_MASK != l2_address {
+        if l1_entry_0 & 0b11 != 0b11 || l1_entry_0 & descriptors::OUTPUT_ADDRESS_MASK != l2_address
+        {
             return false;
         }
 
@@ -367,7 +418,10 @@ pub fn validate() -> bool {
 
         let ram_l2_address = core::ptr::read_volatile(core::ptr::addr_of!(RAM_L2_TABLE_ADDRESS));
 
-        if ram_l2_address == 0 || ram_l2_address & 0xFFF != 0 || l1_entry_1 & descriptors::OUTPUT_ADDRESS_MASK != ram_l2_address {
+        if ram_l2_address == 0
+            || ram_l2_address & 0xFFF != 0
+            || l1_entry_1 & descriptors::OUTPUT_ADDRESS_MASK != ram_l2_address
+        {
             return false;
         }
 
@@ -413,7 +467,8 @@ pub fn validate() -> bool {
                     let page_address = block_base + page_index as u64 * PAGE_SIZE;
                     let permissions = kernel_page_permissions(page_address, &layout);
                     let expected = descriptors::ram_page(page_address, permissions);
-                    let actual = core::ptr::read_volatile(core::ptr::addr_of!((*l3).entries[page_index]));
+                    let actual =
+                        core::ptr::read_volatile(core::ptr::addr_of!((*l3).entries[page_index]));
 
                     if actual != expected {
                         crate::uart_puts("[MMU] Kernel page descriptor mismatch at: ");
@@ -432,7 +487,8 @@ pub fn validate() -> bool {
 
         // Verify each MMIO block independently.
         for address in [GIC_BASE, UART_BASE, VIRTIO_BASE] {
-            let entry = core::ptr::read_volatile(core::ptr::addr_of!((*l2).entries[l2_index(address)]));
+            let entry =
+                core::ptr::read_volatile(core::ptr::addr_of!((*l2).entries[l2_index(address)]));
 
             if entry & 0b11 != 0b01 || entry & descriptors::L2_BLOCK_ADDRESS_MASK != address {
                 return false;
@@ -465,7 +521,11 @@ pub fn root_address() -> u64 {
 }
 
 pub fn map_test_page(physical_address: u64) -> bool {
-    map_page(TEST_VIRTUAL_ADDRESS, physical_address, descriptors::PagePermissions::KernelReadWrite)
+    map_page(
+        TEST_VIRTUAL_ADDRESS,
+        physical_address,
+        descriptors::PagePermissions::KernelReadWrite,
+    )
 }
 
 pub fn unmap_test_page() -> bool {
@@ -483,29 +543,41 @@ pub fn translate_address(virtual_address: u64) -> Option<u64> {
 
     unsafe {
         let root = core::ptr::addr_of!(L1_TABLE);
-        let l1_entry = core::ptr::read_volatile(core::ptr::addr_of!((*root).entries[l1_index(virtual_address)]));
+        let l1_entry = core::ptr::read_volatile(core::ptr::addr_of!(
+            (*root).entries[l1_index(virtual_address)]
+        ));
 
         if l1_entry & 1 == 0 {
             return None;
         }
 
         if l1_entry & 0b11 == 0b01 {
-            return Some((l1_entry & descriptors::L1_BLOCK_ADDRESS_MASK) | (virtual_address & (L1_BLOCK_SIZE - 1)));
+            return Some(
+                (l1_entry & descriptors::L1_BLOCK_ADDRESS_MASK)
+                    | (virtual_address & (L1_BLOCK_SIZE - 1)),
+            );
         }
 
         let l2 = table_at(l1_entry & descriptors::OUTPUT_ADDRESS_MASK);
-        let l2_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l2).entries[l2_index(virtual_address)]));
+        let l2_entry = core::ptr::read_volatile(core::ptr::addr_of!(
+            (*l2).entries[l2_index(virtual_address)]
+        ));
 
         if l2_entry & 1 == 0 {
             return None;
         }
 
         if l2_entry & 0b11 == 0b01 {
-            return Some((l2_entry & descriptors::L2_BLOCK_ADDRESS_MASK) | (virtual_address & (L2_BLOCK_SIZE - 1)));
+            return Some(
+                (l2_entry & descriptors::L2_BLOCK_ADDRESS_MASK)
+                    | (virtual_address & (L2_BLOCK_SIZE - 1)),
+            );
         }
 
         let l3 = table_at(l2_entry & descriptors::OUTPUT_ADDRESS_MASK);
-        let l3_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l3).entries[l3_index(virtual_address)]));
+        let l3_entry = core::ptr::read_volatile(core::ptr::addr_of!(
+            (*l3).entries[l3_index(virtual_address)]
+        ));
 
         if l3_entry & 0b11 != 0b11 {
             return None;
@@ -569,7 +641,8 @@ pub fn unmap_page(virtual_address: u64) -> bool {
             reclaim_l3 = Some(l3_address);
 
             let permanent_l2 = core::ptr::addr_of!(L2_DEVICE_TABLE) as u64;
-            let permanent_ram_l2 = core::ptr::read_volatile(core::ptr::addr_of!(RAM_L2_TABLE_ADDRESS));
+            let permanent_ram_l2 =
+                core::ptr::read_volatile(core::ptr::addr_of!(RAM_L2_TABLE_ADDRESS));
 
             if l2_address != permanent_l2 && l2_address != permanent_ram_l2 && table_is_empty(l2) {
                 core::ptr::write_volatile(l1_slot, 0);

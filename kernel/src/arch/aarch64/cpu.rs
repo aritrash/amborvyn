@@ -18,7 +18,13 @@ pub struct CpuInfo {
 }
 
 impl CpuInfo {
-    const EMPTY: Self = Self { hardware_id: 0, logical_id: 0, present: false, enabled: false, online: false };
+    const EMPTY: Self = Self {
+        hardware_id: 0,
+        logical_id: 0,
+        present: false,
+        enabled: false,
+        online: false,
+    };
 }
 
 struct CpuTopology {
@@ -29,7 +35,11 @@ struct CpuTopology {
 
 impl CpuTopology {
     const fn new() -> Self {
-        Self { cpus: [CpuInfo::EMPTY; MAX_CPUS], count: 0, initialized: false }
+        Self {
+            cpus: [CpuInfo::EMPTY; MAX_CPUS],
+            count: 0,
+            initialized: false,
+        }
     }
 }
 
@@ -44,7 +54,9 @@ fn with_topology<R>(operation: impl FnOnce(&mut CpuTopology) -> R) -> R {
 
 pub fn read_mpidr() -> u64 {
     let mpidr: u64;
-    unsafe { core::arch::asm!("mrs {}, MPIDR_EL1", out(reg) mpidr, options(nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("mrs {}, MPIDR_EL1", out(reg) mpidr, options(nostack, preserves_flags));
+    }
     mpidr
 }
 
@@ -68,12 +80,21 @@ pub fn register_cpu(hardware_id: u64, enabled: bool) -> bool {
 
         let hardware_id = affinity_id(hardware_id);
 
-        if topology.cpus[..topology.count].iter().any(|cpu| cpu.hardware_id == hardware_id) {
+        if topology.cpus[..topology.count]
+            .iter()
+            .any(|cpu| cpu.hardware_id == hardware_id)
+        {
             return false;
         }
 
         let logical_id = topology.count;
-        topology.cpus[logical_id] = CpuInfo { hardware_id, logical_id, present: true, enabled, online: false };
+        topology.cpus[logical_id] = CpuInfo {
+            hardware_id,
+            logical_id,
+            present: true,
+            enabled,
+            online: false,
+        };
         topology.count += 1;
         true
     })
@@ -86,7 +107,9 @@ pub fn finalize_topology(boot_mpidr: u64) -> Option<usize> {
         }
 
         let boot_hardware_id = affinity_id(boot_mpidr);
-        let boot_cpu = topology.cpus[..topology.count].iter_mut().find(|cpu| cpu.hardware_id == boot_hardware_id)?;
+        let boot_cpu = topology.cpus[..topology.count]
+            .iter_mut()
+            .find(|cpu| cpu.hardware_id == boot_hardware_id)?;
 
         if !boot_cpu.enabled {
             return None;
@@ -106,7 +129,10 @@ pub fn current_cpu_id() -> Option<usize> {
             return None;
         }
 
-        topology.cpus[..topology.count].iter().find(|cpu| cpu.present && cpu.hardware_id == hardware_id).map(|cpu| cpu.logical_id)
+        topology.cpus[..topology.count]
+            .iter()
+            .find(|cpu| cpu.present && cpu.hardware_id == hardware_id)
+            .map(|cpu| cpu.logical_id)
     })
 }
 
@@ -115,7 +141,12 @@ pub fn cpu_count() -> usize {
 }
 
 pub fn online_count() -> usize {
-    with_topology(|topology| topology.cpus[..topology.count].iter().filter(|cpu| cpu.online).count())
+    with_topology(|topology| {
+        topology.cpus[..topology.count]
+            .iter()
+            .filter(|cpu| cpu.online)
+            .count()
+    })
 }
 
 pub fn get_cpu(logical_id: usize) -> Option<CpuInfo> {

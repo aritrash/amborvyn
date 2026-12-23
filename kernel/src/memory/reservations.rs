@@ -14,7 +14,10 @@ pub struct ReservationSet {
 
 impl ReservationSet {
     pub const fn new() -> Self {
-        Self { entries: [None; MAX_RESERVATIONS], count: 0 }
+        Self {
+            entries: [None; MAX_RESERVATIONS],
+            count: 0,
+        }
     }
 
     pub fn add(&mut self, base: u64, size: u64) -> bool {
@@ -22,7 +25,11 @@ impl ReservationSet {
             return false;
         }
 
-        self.entries[self.count] = Some(MemoryRegion { base, size, region_type: MemoryRegionType::Reserved });
+        self.entries[self.count] = Some(MemoryRegion {
+            base,
+            size,
+            region_type: MemoryRegionType::Reserved,
+        });
         self.count += 1;
         true
     }

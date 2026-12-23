@@ -126,6 +126,5 @@ pub fn validate(layout: &KernelLayout) -> bool {
         || layout.vectors_end > layout.text_end
         || layout.vectors_start >= layout.vectors_end
         || layout.exception_stacks_start & page_mask != 0
-        || layout.exception_stacks_end & page_mask != 0
-    )
+        || layout.exception_stacks_end & page_mask != 0)
 }

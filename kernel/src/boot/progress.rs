@@ -50,7 +50,10 @@ pub struct BootProgress {
 
 impl BootProgress {
     pub const fn new() -> Self {
-        Self { completed: 0, completed_weight: 0 }
+        Self {
+            completed: 0,
+            completed_weight: 0,
+        }
     }
 
     pub fn complete(&mut self, stage: BootStage) -> u8 {

@@ -89,6 +89,8 @@ exec qemu-system-aarch64 \
     -cpu cortex-a72 \
     -smp 4 \
     -m 1G \
+    -drive if=none,id=amborvyn_disk,format=raw,file="$ROOT_DIR/storage/amborvyn-data.img" \
+    -device virtio-blk-device,drive=amborvyn_disk \
     $GPU \
     $DISPLAY \
     -serial stdio \

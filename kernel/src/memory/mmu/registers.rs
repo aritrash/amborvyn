@@ -12,7 +12,8 @@ const TCR_SH0_INNER: u64 = 0b11 << 12;
 const TCR_EPD1: u64 = 1 << 23;
 const TCR_IPS_44BIT: u64 = 0b100 << 32;
 
-pub const TCR_VALUE: u64 = TCR_T0SZ | TCR_IRGN0_WBWA | TCR_ORGN0_WBWA | TCR_SH0_INNER | TCR_EPD1 | TCR_IPS_44BIT;
+pub const TCR_VALUE: u64 =
+    TCR_T0SZ | TCR_IRGN0_WBWA | TCR_ORGN0_WBWA | TCR_SH0_INNER | TCR_EPD1 | TCR_IPS_44BIT;
 
 pub fn configure(root_table: u64) -> bool {
     if root_table & 0xFFF != 0 || root_table >= (1 << 44) {

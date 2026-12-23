@@ -4,9 +4,9 @@
  *          resource creation, framebuffer attachment and scanout management.
  */
 
-use core::mem::size_of;
 use super::queue::{QueueError, VirtQueue};
 use crate::graphics::framebuffer::Framebuffer;
+use core::mem::size_of;
 
 const GPU_CMD_GET_DISPLAY_INFO: u32 = 0x0100;
 const GPU_CMD_RESOURCE_CREATE_2D: u32 = 0x0101;
@@ -281,26 +281,38 @@ fn header(command_type: u32) -> GpuControlHeader {
     }
 }
 
-fn submit_nodata(queue: &mut VirtQueue, request_address: usize, request_size: usize) -> Result<(), GpuError> {
+fn submit_nodata(
+    queue: &mut VirtQueue,
+    request_address: usize,
+    request_size: usize,
+) -> Result<(), GpuError> {
     let response_address = unsafe { core::ptr::addr_of_mut!(GPU_COMMAND_RESPONSE) as usize };
 
     unsafe {
-        core::ptr::write_bytes(response_address as *mut u8, 0, size_of::<GpuCommandResponse>());
+        core::ptr::write_bytes(
+            response_address as *mut u8,
+            0,
+            size_of::<GpuCommandResponse>(),
+        );
     }
 
-    let response_length = queue.submit(
-        request_address,
-        request_size as u32,
-        response_address,
-        size_of::<GpuCommandResponse>() as u32,
-    ).map_err(GpuError::Queue)?;
+    let response_length = queue
+        .submit(
+            request_address,
+            request_size as u32,
+            response_address,
+            size_of::<GpuCommandResponse>() as u32,
+        )
+        .map_err(GpuError::Queue)?;
 
     if response_length < size_of::<GpuControlHeader>() as u32 {
         return Err(GpuError::ShortResponse);
     }
 
     let response_type = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(GPU_COMMAND_RESPONSE.header.command_type))
+        core::ptr::read_volatile(core::ptr::addr_of!(
+            GPU_COMMAND_RESPONSE.header.command_type
+        ))
     };
 
     let response_type = u32::from_le(response_type);
@@ -322,12 +334,14 @@ pub fn query_display_info(queue: &mut VirtQueue) -> Result<(), GpuError> {
         core::ptr::write_bytes(response_address as *mut u8, 0, size_of::<GpuResponse>());
     }
 
-    let response_length = queue.submit(
-        request_address,
-        size_of::<GpuRequest>() as u32,
-        response_address,
-        size_of::<GpuResponse>() as u32,
-    ).map_err(GpuError::Queue)?;
+    let response_length = queue
+        .submit(
+            request_address,
+            size_of::<GpuRequest>() as u32,
+            response_address,
+            size_of::<GpuResponse>() as u32,
+        )
+        .map_err(GpuError::Queue)?;
 
     crate::uart_puts("[GPU] Command completed; response length: ");
     crate::uart_put_hex(response_length as u64);
@@ -337,9 +351,7 @@ pub fn query_display_info(queue: &mut VirtQueue) -> Result<(), GpuError> {
         return Err(GpuError::ShortResponse);
     }
 
-    let response = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(GPU_RESPONSE.response))
-    };
+    let response = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(GPU_RESPONSE.response)) };
 
     let response_type = u32::from_le(response.header.command_type);
 
@@ -383,84 +395,137 @@ pub fn query_display_info(queue: &mut VirtQueue) -> Result<(), GpuError> {
     Ok(())
 }
 
-pub fn initialize_display(queue: &mut VirtQueue, framebuffer: &Framebuffer) -> Result<(), GpuError> {
+pub fn initialize_display(
+    queue: &mut VirtQueue,
+    framebuffer: &Framebuffer,
+) -> Result<(), GpuError> {
     let width = framebuffer.width;
     let height = framebuffer.height;
 
     crate::uart_puts("\n[GPU] Creating 2D display resource...\n");
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(GPU_CREATE_REQUEST), GpuResourceCreate2D {
-            header: header(GPU_CMD_RESOURCE_CREATE_2D),
-            resource_id: GPU_RESOURCE_ID,
-            format: framebuffer.format,
-            width,
-            height,
-        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(GPU_CREATE_REQUEST),
+            GpuResourceCreate2D {
+                header: header(GPU_CMD_RESOURCE_CREATE_2D),
+                resource_id: GPU_RESOURCE_ID,
+                format: framebuffer.format,
+                width,
+                height,
+            },
+        );
     }
 
-    submit_nodata(queue, core::ptr::addr_of!(GPU_CREATE_REQUEST) as usize, size_of::<GpuResourceCreate2D>())?;
+    submit_nodata(
+        queue,
+        core::ptr::addr_of!(GPU_CREATE_REQUEST) as usize,
+        size_of::<GpuResourceCreate2D>(),
+    )?;
     crate::uart_puts("[GPU] 2D resource created\n");
 
     crate::uart_puts("[GPU] Attaching framebuffer backing memory...\n");
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(GPU_ATTACH_REQUEST), GpuResourceAttachBacking {
-            header: header(GPU_CMD_RESOURCE_ATTACH_BACKING),
-            resource_id: GPU_RESOURCE_ID,
-            entries: 1,
-            memory: GpuMemoryEntry {
-                address: framebuffer.address as u64,
-                length: framebuffer.size,
-                padding: 0,
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(GPU_ATTACH_REQUEST),
+            GpuResourceAttachBacking {
+                header: header(GPU_CMD_RESOURCE_ATTACH_BACKING),
+                resource_id: GPU_RESOURCE_ID,
+                entries: 1,
+                memory: GpuMemoryEntry {
+                    address: framebuffer.address as u64,
+                    length: framebuffer.size,
+                    padding: 0,
+                },
             },
-        });
+        );
     }
 
-    submit_nodata(queue, core::ptr::addr_of!(GPU_ATTACH_REQUEST) as usize, size_of::<GpuResourceAttachBacking>())?;
+    submit_nodata(
+        queue,
+        core::ptr::addr_of!(GPU_ATTACH_REQUEST) as usize,
+        size_of::<GpuResourceAttachBacking>(),
+    )?;
     crate::uart_puts("[GPU] Framebuffer backing attached\n");
 
     crate::uart_puts("[GPU] Binding resource to scanout 0...\n");
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(GPU_SCANOUT_REQUEST), GpuSetScanout {
-            header: header(GPU_CMD_SET_SCANOUT),
-            rectangle: GpuRectangle { x: 0, y: 0, width, height },
-            scanout_id: GPU_SCANOUT_ID,
-            resource_id: GPU_RESOURCE_ID,
-        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(GPU_SCANOUT_REQUEST),
+            GpuSetScanout {
+                header: header(GPU_CMD_SET_SCANOUT),
+                rectangle: GpuRectangle {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                scanout_id: GPU_SCANOUT_ID,
+                resource_id: GPU_RESOURCE_ID,
+            },
+        );
     }
 
-    submit_nodata(queue, core::ptr::addr_of!(GPU_SCANOUT_REQUEST) as usize, size_of::<GpuSetScanout>())?;
+    submit_nodata(
+        queue,
+        core::ptr::addr_of!(GPU_SCANOUT_REQUEST) as usize,
+        size_of::<GpuSetScanout>(),
+    )?;
     crate::uart_puts("[GPU] Resource bound to scanout\n");
 
     crate::uart_puts("[GPU] Transferring framebuffer to host...\n");
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(GPU_TRANSFER_REQUEST), GpuTransferToHost2D {
-            header: header(GPU_CMD_TRANSFER_TO_HOST_2D),
-            rectangle: GpuRectangle { x: 0, y: 0, width, height },
-            offset: 0,
-            resource_id: GPU_RESOURCE_ID,
-            padding: 0,
-        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(GPU_TRANSFER_REQUEST),
+            GpuTransferToHost2D {
+                header: header(GPU_CMD_TRANSFER_TO_HOST_2D),
+                rectangle: GpuRectangle {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                offset: 0,
+                resource_id: GPU_RESOURCE_ID,
+                padding: 0,
+            },
+        );
     }
 
-    submit_nodata(queue, core::ptr::addr_of!(GPU_TRANSFER_REQUEST) as usize, size_of::<GpuTransferToHost2D>())?;
+    submit_nodata(
+        queue,
+        core::ptr::addr_of!(GPU_TRANSFER_REQUEST) as usize,
+        size_of::<GpuTransferToHost2D>(),
+    )?;
     crate::uart_puts("[GPU] Framebuffer transfer completed\n");
 
     crate::uart_puts("[GPU] Flushing display resource...\n");
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(GPU_FLUSH_REQUEST), GpuResourceFlush {
-            header: header(GPU_CMD_RESOURCE_FLUSH),
-            rectangle: GpuRectangle { x: 0, y: 0, width, height },
-            resource_id: GPU_RESOURCE_ID,
-            padding: 0,
-        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(GPU_FLUSH_REQUEST),
+            GpuResourceFlush {
+                header: header(GPU_CMD_RESOURCE_FLUSH),
+                rectangle: GpuRectangle {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                resource_id: GPU_RESOURCE_ID,
+                padding: 0,
+            },
+        );
     }
 
-    submit_nodata(queue, core::ptr::addr_of!(GPU_FLUSH_REQUEST) as usize, size_of::<GpuResourceFlush>())?;
+    submit_nodata(
+        queue,
+        core::ptr::addr_of!(GPU_FLUSH_REQUEST) as usize,
+        size_of::<GpuResourceFlush>(),
+    )?;
     crate::uart_puts("[GPU] Display flush completed\n");
 
     Ok(())
@@ -471,27 +536,51 @@ pub fn refresh_display(queue: &mut VirtQueue, framebuffer: &Framebuffer) -> Resu
     let height = framebuffer.height;
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(GPU_TRANSFER_REQUEST), GpuTransferToHost2D {
-            header: header(GPU_CMD_TRANSFER_TO_HOST_2D),
-            rectangle: GpuRectangle { x: 0, y: 0, width, height },
-            offset: 0,
-            resource_id: GPU_RESOURCE_ID,
-            padding: 0,
-        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(GPU_TRANSFER_REQUEST),
+            GpuTransferToHost2D {
+                header: header(GPU_CMD_TRANSFER_TO_HOST_2D),
+                rectangle: GpuRectangle {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                offset: 0,
+                resource_id: GPU_RESOURCE_ID,
+                padding: 0,
+            },
+        );
     }
 
-    submit_nodata(queue, core::ptr::addr_of!(GPU_TRANSFER_REQUEST) as usize, size_of::<GpuTransferToHost2D>())?;
+    submit_nodata(
+        queue,
+        core::ptr::addr_of!(GPU_TRANSFER_REQUEST) as usize,
+        size_of::<GpuTransferToHost2D>(),
+    )?;
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(GPU_FLUSH_REQUEST), GpuResourceFlush {
-            header: header(GPU_CMD_RESOURCE_FLUSH),
-            rectangle: GpuRectangle { x: 0, y: 0, width, height },
-            resource_id: GPU_RESOURCE_ID,
-            padding: 0,
-        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(GPU_FLUSH_REQUEST),
+            GpuResourceFlush {
+                header: header(GPU_CMD_RESOURCE_FLUSH),
+                rectangle: GpuRectangle {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                resource_id: GPU_RESOURCE_ID,
+                padding: 0,
+            },
+        );
     }
 
-    submit_nodata(queue, core::ptr::addr_of!(GPU_FLUSH_REQUEST) as usize, size_of::<GpuResourceFlush>())?;
+    submit_nodata(
+        queue,
+        core::ptr::addr_of!(GPU_FLUSH_REQUEST) as usize,
+        size_of::<GpuResourceFlush>(),
+    )?;
 
     Ok(())
 }

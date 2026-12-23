@@ -7,8 +7,8 @@ mod attributes;
 mod descriptors;
 mod registers;
 mod tables;
-mod tlb;
 mod tests;
+mod tlb;
 mod translation_test;
 
 pub use descriptors::PagePermissions;

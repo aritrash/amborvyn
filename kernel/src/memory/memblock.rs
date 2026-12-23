@@ -17,7 +17,9 @@ pub struct MemBlock {
 
 impl MemBlock {
     pub const fn new() -> Self {
-        Self { inner: Memblock::new() }
+        Self {
+            inner: Memblock::new(),
+        }
     }
 
     pub fn add_memory(&mut self, base: u64, size: u64) -> bool {
@@ -29,23 +31,37 @@ impl MemBlock {
     }
 
     pub fn validate_reservations(&self) -> bool {
-        !self.inner.memory().is_empty() && self.inner.reserved().regions().iter().all(|region| self.inner.is_region_memory(region.base(), region.size()))
+        !self.inner.memory().is_empty()
+            && self
+                .inner
+                .reserved()
+                .regions()
+                .iter()
+                .all(|region| self.inner.is_region_memory(region.base(), region.size()))
     }
 
     pub fn memory_regions(&self) -> impl Iterator<Item = MemoryRegion> + '_ {
-        self.inner.memory().regions().iter().map(|region| MemoryRegion {
-            base: region.base(),
-            size: region.size(),
-            region_type: MemoryRegionType::Ram,
-        })
+        self.inner
+            .memory()
+            .regions()
+            .iter()
+            .map(|region| MemoryRegion {
+                base: region.base(),
+                size: region.size(),
+                region_type: MemoryRegionType::Ram,
+            })
     }
 
     pub fn reserved_regions(&self) -> impl Iterator<Item = MemoryRegion> + '_ {
-        self.inner.reserved().regions().iter().map(|region| MemoryRegion {
-            base: region.base(),
-            size: region.size(),
-            region_type: MemoryRegionType::Reserved,
-        })
+        self.inner
+            .reserved()
+            .regions()
+            .iter()
+            .map(|region| MemoryRegion {
+                base: region.base(),
+                size: region.size(),
+                region_type: MemoryRegionType::Reserved,
+            })
     }
 
     pub fn memory_count(&self) -> usize {
@@ -64,7 +80,10 @@ impl MemBlock {
         Some(self.inner.reserved_size())
     }
 
-    pub fn available_regions(&self, output: &mut [Option<MemoryRegion>; MAX_AVAILABLE_REGIONS]) -> Option<usize> {
+    pub fn available_regions(
+        &self,
+        output: &mut [Option<MemoryRegion>; MAX_AVAILABLE_REGIONS],
+    ) -> Option<usize> {
         output.fill(None);
 
         if !self.validate_reservations() {

@@ -60,7 +60,7 @@ pub fn verify_virtio() -> bool {
     crate::uart_put_hex(device_id as u64);
     crate::uart_puts("\n");
 
-    if device_id != 0x10 {
+    if device_id != 0x02 && device_id != 0x10 {
         crate::uart_puts("[MMU] VirtIO MMIO translation test failed\n");
         return false;
     }

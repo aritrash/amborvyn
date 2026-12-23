@@ -25,9 +25,12 @@ pub fn initialize(available: &[Option<MemoryRegion>], count: usize) -> bool {
         return false;
     }
 
-    let expected_pages = match available[..count].iter().flatten().try_fold(0u64, |total, region| {
-        total.checked_add(region.size / PAGE_SIZE)
-    }) {
+    let expected_pages = match available[..count]
+        .iter()
+        .flatten()
+        .try_fold(0u64, |total, region| {
+            total.checked_add(region.size / PAGE_SIZE)
+        }) {
         Some(pages) => pages,
         None => {
             crate::uart_puts("[BUDDY] Free-page accounting overflow\n");
@@ -43,9 +46,8 @@ pub fn initialize(available: &[Option<MemoryRegion>], count: usize) -> bool {
     crate::uart_put_hex(descriptor_bytes as u64);
     crate::uart_puts(" bytes\n");
 
-    let descriptors = unsafe {
-        NonNull::new_unchecked(core::ptr::addr_of_mut!(PAGE_DESCRIPTORS).cast::<Page>())
-    };
+    let descriptors =
+        unsafe { NonNull::new_unchecked(core::ptr::addr_of_mut!(PAGE_DESCRIPTORS).cast::<Page>()) };
 
     let allocator = unsafe { &mut *core::ptr::addr_of_mut!(ALLOCATOR) };
 
@@ -56,9 +58,10 @@ pub fn initialize(available: &[Option<MemoryRegion>], count: usize) -> bool {
 
     crate::uart_puts("[BUDDY] Page descriptors initialized\n");
 
-    let ranges = available[..count].iter().flatten().filter_map(|region| {
-        region.end().map(|end| (region.base, end))
-    });
+    let ranges = available[..count]
+        .iter()
+        .flatten()
+        .filter_map(|region| region.end().map(|end| (region.base, end)));
 
     if allocator.free_ranges(ranges).is_err() {
         crate::uart_puts("[BUDDY] Failed to import free ranges\n");

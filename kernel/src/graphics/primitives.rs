@@ -5,7 +5,7 @@
  */
 
 use super::color::Color;
-use super::framebuffer::{Framebuffer, DISPLAY_HEIGHT, DISPLAY_WIDTH};
+use super::framebuffer::{DISPLAY_HEIGHT, DISPLAY_WIDTH, Framebuffer};
 
 impl Framebuffer {
     pub fn fill_rect(&self, x: usize, y: usize, width: usize, height: usize, color: Color) {
@@ -79,7 +79,11 @@ impl Framebuffer {
     }
 
     pub fn draw_gradient(&self, start: Color, end: Color, horizontal: bool) {
-        let length = if horizontal { DISPLAY_WIDTH } else { DISPLAY_HEIGHT };
+        let length = if horizontal {
+            DISPLAY_WIDTH
+        } else {
+            DISPLAY_HEIGHT
+        };
 
         for position in 0..length {
             let interpolate = |a: u8, b: u8| -> u8 {

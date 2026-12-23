@@ -5,7 +5,15 @@
 
 pub fn inspect() {
     let (current_el, sctlr, tcr, mair, ttbr0, ttbr1, mmfr0) = unsafe {
-        let (current_el, sctlr, tcr, mair, ttbr0, ttbr1, mmfr0): (u64, u64, u64, u64, u64, u64, u64);
+        let (current_el, sctlr, tcr, mair, ttbr0, ttbr1, mmfr0): (
+            u64,
+            u64,
+            u64,
+            u64,
+            u64,
+            u64,
+            u64,
+        );
         core::arch::asm!(
             "mrs {0}, CurrentEL",
             "mrs {1}, SCTLR_EL1",
@@ -28,13 +36,20 @@ pub fn inspect() {
 
     crate::uart_puts("\n[MMU] Pre-initialization register inspection\n");
 
-    crate::uart_puts("[MMU] CurrentEL: "); crate::uart_put_hex(current_el);
-    crate::uart_puts("\n[MMU] SCTLR_EL1: "); crate::uart_put_hex(sctlr);
-    crate::uart_puts("\n[MMU] TCR_EL1: "); crate::uart_put_hex(tcr);
-    crate::uart_puts("\n[MMU] MAIR_EL1: "); crate::uart_put_hex(mair);
-    crate::uart_puts("\n[MMU] TTBR0_EL1: "); crate::uart_put_hex(ttbr0);
-    crate::uart_puts("\n[MMU] TTBR1_EL1: "); crate::uart_put_hex(ttbr1);
-    crate::uart_puts("\n[MMU] ID_AA64MMFR0_EL1: "); crate::uart_put_hex(mmfr0);
+    crate::uart_puts("[MMU] CurrentEL: ");
+    crate::uart_put_hex(current_el);
+    crate::uart_puts("\n[MMU] SCTLR_EL1: ");
+    crate::uart_put_hex(sctlr);
+    crate::uart_puts("\n[MMU] TCR_EL1: ");
+    crate::uart_put_hex(tcr);
+    crate::uart_puts("\n[MMU] MAIR_EL1: ");
+    crate::uart_put_hex(mair);
+    crate::uart_puts("\n[MMU] TTBR0_EL1: ");
+    crate::uart_put_hex(ttbr0);
+    crate::uart_puts("\n[MMU] TTBR1_EL1: ");
+    crate::uart_put_hex(ttbr1);
+    crate::uart_puts("\n[MMU] ID_AA64MMFR0_EL1: ");
+    crate::uart_put_hex(mmfr0);
 
     crate::uart_puts("\n[MMU] MMU enabled: ");
     crate::uart_puts(if sctlr & 1 != 0 { "YES\n" } else { "NO\n" });
@@ -62,10 +77,14 @@ pub fn inspect_active() -> bool {
     };
 
     crate::uart_puts("\n[MMU] Active translation register inspection\n");
-    crate::uart_puts("[MMU] SCTLR_EL1: "); crate::uart_put_hex(sctlr);
-    crate::uart_puts("\n[MMU] TCR_EL1: "); crate::uart_put_hex(tcr);
-    crate::uart_puts("\n[MMU] MAIR_EL1: "); crate::uart_put_hex(mair);
-    crate::uart_puts("\n[MMU] TTBR0_EL1: "); crate::uart_put_hex(ttbr0);
+    crate::uart_puts("[MMU] SCTLR_EL1: ");
+    crate::uart_put_hex(sctlr);
+    crate::uart_puts("\n[MMU] TCR_EL1: ");
+    crate::uart_put_hex(tcr);
+    crate::uart_puts("\n[MMU] MAIR_EL1: ");
+    crate::uart_put_hex(mair);
+    crate::uart_puts("\n[MMU] TTBR0_EL1: ");
+    crate::uart_put_hex(ttbr0);
     crate::uart_puts("\n");
 
     let enabled = sctlr & 1 != 0;

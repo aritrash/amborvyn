@@ -34,9 +34,9 @@
  */
 
 mod arch;
-mod graphics;
-mod drivers;
 mod boot;
+mod drivers;
+mod graphics;
 mod memory;
 
 use core::arch::global_asm;
@@ -69,9 +69,7 @@ unsafe fn uart_write(offset: usize, value: u32) {
 }
 
 unsafe fn uart_read(offset: usize) -> u32 {
-    unsafe {
-        core::ptr::read_volatile((UART_BASE + offset) as *const u32)
-    }
+    unsafe { core::ptr::read_volatile((UART_BASE + offset) as *const u32) }
 }
 
 fn uart_init() {
@@ -129,20 +127,26 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
         Some(id) => id,
         None => {
             uart_puts("[KERNEL] CPU topology discovery failed. Halting.\n");
-            loop { core::hint::spin_loop(); }
+            loop {
+                core::hint::spin_loop();
+            }
         }
     };
 
     // Validate the primary CPU's logical identity.
     if boot_cpu_id != 0 {
         uart_puts("[KERNEL] Primary CPU is not logical CPU 0. Halting.\n");
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     // Initialize CPU-local exception state.
     if !crate::arch::aarch64::exception::initialize_current_cpu(boot_cpu_id) {
         uart_puts("[KERNEL] CPU-local exception initialization failed.\n");
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     // Discover and validate physical memory before continuing kernel initialization.
@@ -158,13 +162,17 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
     // Prepare the MMU for activation
     if !crate::memory::mmu::prepare() {
         crate::uart_puts("[KERNEL] MMU preparation failed. Halting.\n");
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     // Activate the MMU for virtual address translation
     if !crate::memory::mmu::activate() {
         crate::uart_puts("[KERNEL] MMU activation failed. Halting.\n");
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     crate::uart_puts("[KERNEL] UART operational after MMU activation.\n");
@@ -172,20 +180,26 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
     // Verify MMU functionality and memory access permissions
     if !crate::arch::aarch64::mmu_diag::inspect_active() {
         crate::uart_puts("[KERNEL] Active MMU verification failed.\n");
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
-    // Verify that the MMU is correctly enforcing access permissions 
+    // Verify that the MMU is correctly enforcing access permissions
     // and non-identity mappings
     if !crate::memory::mmu::verify_accesses() {
         crate::uart_puts("[KERNEL] MMU memory access verification failed. Halting.\n");
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     // Verify that the MMU is correctly enforcing non-identity mappings
     if !crate::memory::mmu::verify_non_identity_mapping() {
         crate::uart_puts("[KERNEL] Non-identity translation verification failed. Halting.\n");
-        loop { core::hint::spin_loop(); }
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     // Kernel banner and status messages
@@ -216,6 +230,48 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
      *   drivers for devices such as VirtIO, PCI, USB, etc.
      */
 
+    // Initialize persistent storage independently of the GPU.
+    if let Some(block_device) = drivers::virtio::mmio::probe_device(drivers::virtio::mmio::VIRTIO_DEVICE_BLOCK) {
+        uart_puts("[VIRTIO-BLK] Initializing block transport...\n");
+
+        match block_device.initialize(0) {
+            Ok(()) => {
+                uart_puts("[VIRTIO-BLK] Transport initialized\n");
+
+                match drivers::virtio::queue::initialize(&block_device) {
+                    Ok(queue) => {
+                        uart_puts("[VIRTIO-BLK] Request queue initialized\n");
+
+                        match drivers::virtio::block::BlockDevice::initialize(&block_device, queue) {
+                            Ok(mut storage) => {
+                                let mut sector = [0u8; 512];
+
+                                uart_puts("[VIRTIO-BLK] Reading sector zero...\n");
+
+                                match storage.read_sector(0, &mut sector) {
+                                    Ok(()) => {
+                                        uart_puts("[VIRTIO-BLK] Sector zero read successfully\n");
+                                        uart_puts("[VIRTIO-BLK] MBR signature bytes: ");
+                                        uart_put_hex(sector[510] as u64);
+                                        uart_puts(" ");
+                                        uart_put_hex(sector[511] as u64);
+                                        uart_puts("\n");
+                                    }
+                                    Err(_) => uart_puts("[VIRTIO-BLK] Sector read failed\n"),
+                                }
+                            }
+                            Err(_) => uart_puts("[VIRTIO-BLK] Block device initialization failed\n"),
+                        }
+                    }
+                    Err(_) => uart_puts("[VIRTIO-BLK] Queue initialization failed\n"),
+                }
+            }
+            Err(_) => uart_puts("[VIRTIO-BLK] Transport initialization failed\n"),
+        }
+    } else {
+        uart_puts("[VIRTIO-BLK] No block device detected\n");
+    }
+
     let gpu_device = drivers::virtio::mmio::probe();
     boot_progress.complete(boot::progress::BootStage::DeviceDiscovery);
 
@@ -240,11 +296,12 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                 boot_progress.complete(boot::progress::BootStage::DisplayDiscovery);
 
                                 /*
-                                * Initialize the logical framebuffer.
-                                * The target display resolution is 1080 x 2400.
-                                */
+                                 * Initialize the logical framebuffer.
+                                 * The target display resolution is 1080 x 2400.
+                                 */
                                 let framebuffer = graphics::framebuffer::Framebuffer::initialize();
-                                boot_progress.complete(boot::progress::BootStage::FramebufferInitialization);
+                                boot_progress
+                                    .complete(boot::progress::BootStage::FramebufferInitialization);
 
                                 uart_puts("[GRAPHICS] Framebuffer allocated\n");
                                 uart_puts("[GRAPHICS] Resolution: ");
@@ -261,8 +318,10 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                 uart_put_hex(framebuffer.size as u64);
                                 uart_puts(" bytes\n");
 
-                                boot_progress.complete(boot::progress::BootStage::GraphicsInitialization);
-                                boot_progress.complete(boot::progress::BootStage::BitmapFontInitialization);
+                                boot_progress
+                                    .complete(boot::progress::BootStage::GraphicsInitialization);
+                                boot_progress
+                                    .complete(boot::progress::BootStage::BitmapFontInitialization);
 
                                 // Initialize the black boot progress screen.
                                 let boot_screen = BootScreen::new(&framebuffer);
@@ -276,7 +335,10 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
 
                                 uart_puts("[GRAPHICS] Initializing display resource...\n");
 
-                                match drivers::virtio::gpu::initialize_display(&mut queue, &framebuffer) {
+                                match drivers::virtio::gpu::initialize_display(
+                                    &mut queue,
+                                    &framebuffer,
+                                ) {
                                     Ok(()) => {
                                         uart_puts("[GRAPHICS] Display initialized successfully\n");
                                         uart_puts("[BOOT] Progress interface active\n");
@@ -286,15 +348,22 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                         uart_puts("%\n");
 
                                         // Complete the currently implemented boot sequence.
-                                        boot_progress.complete(boot::progress::BootStage::BootSequenceComplete);
+                                        boot_progress.complete(
+                                            boot::progress::BootStage::BootSequenceComplete,
+                                        );
 
                                         // Render the final 100% progress state.
                                         boot_screen.render_progress(boot_progress.percent());
 
-                                        match drivers::virtio::gpu::refresh_display(&mut queue, &framebuffer) {
+                                        match drivers::virtio::gpu::refresh_display(
+                                            &mut queue,
+                                            &framebuffer,
+                                        ) {
                                             Ok(()) => {
                                                 uart_puts("[BOOT] Progress reached 100%\n");
-                                                uart_puts("[BOOT] Holding completed progress screen for 1 second...\n");
+                                                uart_puts(
+                                                    "[BOOT] Holding completed progress screen for 1 second...\n",
+                                                );
 
                                                 // Allow the user to see the completed progress bar.
                                                 arch::aarch64::timer::delay_ms(1000);
@@ -303,24 +372,39 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                                 uart_puts("[SPLASH] Rendering Amborvyn logo...\n");
 
                                                 if splash::render(&framebuffer) {
-                                                    match drivers::virtio::gpu::refresh_display(&mut queue, &framebuffer) {
-                                                        Ok(()) => uart_puts("[SPLASH] Amborvyn logo displayed successfully\n"),
-                                                        Err(_) => uart_puts("[SPLASH] Logo presentation failed\n"),
+                                                    match drivers::virtio::gpu::refresh_display(
+                                                        &mut queue,
+                                                        &framebuffer,
+                                                    ) {
+                                                        Ok(()) => uart_puts(
+                                                            "[SPLASH] Amborvyn logo displayed successfully\n",
+                                                        ),
+                                                        Err(_) => uart_puts(
+                                                            "[SPLASH] Logo presentation failed\n",
+                                                        ),
                                                     }
                                                 } else {
                                                     uart_puts("[SPLASH] Logo rendering failed\n");
                                                 }
                                             }
-                                            Err(_) => uart_puts("[BOOT] Final progress presentation failed\n"),
+                                            Err(_) => uart_puts(
+                                                "[BOOT] Final progress presentation failed\n",
+                                            ),
                                         }
                                     }
                                     Err(error) => {
                                         uart_puts("[GRAPHICS] Display initialization failed: ");
 
                                         match error {
-                                            drivers::virtio::gpu::GpuError::Queue(_) => uart_puts("VirtIO queue error\n"),
-                                            drivers::virtio::gpu::GpuError::ShortResponse => uart_puts("short GPU response\n"),
-                                            drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
+                                            drivers::virtio::gpu::GpuError::Queue(_) => {
+                                                uart_puts("VirtIO queue error\n")
+                                            }
+                                            drivers::virtio::gpu::GpuError::ShortResponse => {
+                                                uart_puts("short GPU response\n")
+                                            }
+                                            drivers::virtio::gpu::GpuError::UnexpectedResponse(
+                                                code,
+                                            ) => {
                                                 uart_puts("unexpected GPU response: ");
                                                 uart_put_hex(code as u64);
                                                 uart_puts("\n");
@@ -334,7 +418,9 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                 uart_puts("[GPU] Display discovery failed: ");
 
                                 match error {
-                                    drivers::virtio::gpu::GpuError::ShortResponse => uart_puts("short response\n"),
+                                    drivers::virtio::gpu::GpuError::ShortResponse => {
+                                        uart_puts("short response\n")
+                                    }
                                     drivers::virtio::gpu::GpuError::UnexpectedResponse(code) => {
                                         uart_puts("unexpected response ");
                                         uart_put_hex(code as u64);
@@ -344,6 +430,7 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                         uart_puts("queue error: ");
 
                                         match queue_error {
+                                            drivers::virtio::queue::QueueError::InvalidDescriptorCount => uart_puts("invalid descriptor count\n"),
                                             drivers::virtio::queue::QueueError::QueueUnavailable => uart_puts("unavailable\n"),
                                             drivers::virtio::queue::QueueError::QueueAlreadyInUse => uart_puts("already in use\n"),
                                             drivers::virtio::queue::QueueError::InvalidQueueSize => uart_puts("invalid size\n"),
@@ -358,38 +445,63 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                     }
 
                     /*
-                    * If control queue initialization fails, print the error
-                    * and the reason for the failure.
-                    */
+                     * If control queue initialization fails, print the error
+                     * and the reason for the failure.
+                     */
                     Err(error) => {
                         uart_puts("[GPU] Control queue initialization failed: ");
 
                         match error {
-                            drivers::virtio::queue::QueueError::QueueUnavailable => uart_puts("queue unavailable\n"),
-                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => uart_puts("queue already in use\n"),
-                            drivers::virtio::queue::QueueError::InvalidQueueSize => uart_puts("invalid queue size\n"),
-                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => uart_puts("memory out of range\n"),
-                            drivers::virtio::queue::QueueError::DeviceTimeout => uart_puts("device timeout\n"),
-                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => uart_puts("invalid used descriptor\n"),
+                            drivers::virtio::queue::QueueError::InvalidDescriptorCount => uart_puts("invalid descriptor count\n"),
+                            drivers::virtio::queue::QueueError::QueueUnavailable => {
+                                uart_puts("queue unavailable\n")
+                            }
+                            drivers::virtio::queue::QueueError::QueueAlreadyInUse => {
+                                uart_puts("queue already in use\n")
+                            }
+                            drivers::virtio::queue::QueueError::InvalidQueueSize => {
+                                uart_puts("invalid queue size\n")
+                            }
+                            drivers::virtio::queue::QueueError::QueueMemoryOutOfRange => {
+                                uart_puts("memory out of range\n")
+                            }
+                            drivers::virtio::queue::QueueError::DeviceTimeout => {
+                                uart_puts("device timeout\n")
+                            }
+                            drivers::virtio::queue::QueueError::InvalidUsedDescriptor => {
+                                uart_puts("invalid used descriptor\n")
+                            }
                         }
                     }
                 }
             }
 
             /*
-            * If GPU transport initialization fails, print the error
-            * and the reason for the failure.
-            */
+             * If GPU transport initialization fails, print the error
+             * and the reason for the failure.
+             */
             Err(error) => {
                 uart_puts("[GPU] Transport initialization failed: ");
 
                 match error {
-                    drivers::virtio::mmio::VirtioError::UnsupportedVersion => uart_puts("unsupported version\n"),
-                    drivers::virtio::mmio::VirtioError::ResetTimeout => uart_puts("reset timeout\n"),
-                    drivers::virtio::mmio::VirtioError::InvalidDevice => uart_puts("invalid device\n"),
-                    drivers::virtio::mmio::VirtioError::UnsupportedFeatures => uart_puts("unsupported features\n"),
-                    drivers::virtio::mmio::VirtioError::FeatureNegotiationFailed => uart_puts("feature negotiation rejected\n"),
-                    drivers::virtio::mmio::VirtioError::DriverNotReady => uart_puts("driver not ready\n"),
+                    drivers::virtio::mmio::VirtioError::UnsupportedVersion => {
+                        uart_puts("unsupported version\n")
+                    }
+                    drivers::virtio::mmio::VirtioError::ResetTimeout => {
+                        uart_puts("reset timeout\n")
+                    }
+                    drivers::virtio::mmio::VirtioError::InvalidDevice => {
+                        uart_puts("invalid device\n")
+                    }
+                    drivers::virtio::mmio::VirtioError::UnsupportedFeatures => {
+                        uart_puts("unsupported features\n")
+                    }
+                    drivers::virtio::mmio::VirtioError::FeatureNegotiationFailed => {
+                        uart_puts("feature negotiation rejected\n")
+                    }
+                    drivers::virtio::mmio::VirtioError::DriverNotReady => {
+                        uart_puts("driver not ready\n")
+                    }
                 }
             }
         }

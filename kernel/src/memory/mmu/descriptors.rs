@@ -38,7 +38,9 @@ pub enum PagePermissions {
 const fn page_access_permissions(permissions: PagePermissions) -> u64 {
     match permissions {
         PagePermissions::KernelReadWrite | PagePermissions::KernelReadExecute => 0b00 << AP_SHIFT,
-        PagePermissions::KernelReadOnly | PagePermissions::KernelReadOnlyExecute => 0b10 << AP_SHIFT,
+        PagePermissions::KernelReadOnly | PagePermissions::KernelReadOnlyExecute => {
+            0b10 << AP_SHIFT
+        }
         PagePermissions::UserReadWrite => 0b01 << AP_SHIFT,
         PagePermissions::UserReadOnly => 0b11 << AP_SHIFT,
     }
@@ -56,17 +58,43 @@ pub const fn table_descriptor(address: u64) -> u64 {
 }
 
 pub const fn ram_block(address: u64) -> u64 {
-    (address & L1_BLOCK_ADDRESS_MASK) | VALID | BLOCK | (ATTR_NORMAL << ATTR_INDEX_SHIFT) | INNER_SHAREABLE | ACCESS_FLAG | UXN
+    (address & L1_BLOCK_ADDRESS_MASK)
+        | VALID
+        | BLOCK
+        | (ATTR_NORMAL << ATTR_INDEX_SHIFT)
+        | INNER_SHAREABLE
+        | ACCESS_FLAG
+        | UXN
 }
 
 pub const fn device_block(address: u64) -> u64 {
-    (address & L2_BLOCK_ADDRESS_MASK) | VALID | BLOCK | (ATTR_DEVICE << ATTR_INDEX_SHIFT) | ACCESS_FLAG | PXN | UXN
+    (address & L2_BLOCK_ADDRESS_MASK)
+        | VALID
+        | BLOCK
+        | (ATTR_DEVICE << ATTR_INDEX_SHIFT)
+        | ACCESS_FLAG
+        | PXN
+        | UXN
 }
 
 pub const fn ram_page(address: u64, permissions: PagePermissions) -> u64 {
-    (address & OUTPUT_ADDRESS_MASK) | VALID | TABLE | (ATTR_NORMAL << ATTR_INDEX_SHIFT) | page_access_permissions(permissions) | INNER_SHAREABLE | ACCESS_FLAG | page_execute_permissions(permissions)
+    (address & OUTPUT_ADDRESS_MASK)
+        | VALID
+        | TABLE
+        | (ATTR_NORMAL << ATTR_INDEX_SHIFT)
+        | page_access_permissions(permissions)
+        | INNER_SHAREABLE
+        | ACCESS_FLAG
+        | page_execute_permissions(permissions)
 }
 
 pub const fn ram_l2_block(address: u64) -> u64 {
-    (address & L2_BLOCK_ADDRESS_MASK) | VALID | BLOCK | (ATTR_NORMAL << ATTR_INDEX_SHIFT) | INNER_SHAREABLE | ACCESS_FLAG | PXN | UXN
+    (address & L2_BLOCK_ADDRESS_MASK)
+        | VALID
+        | BLOCK
+        | (ATTR_NORMAL << ATTR_INDEX_SHIFT)
+        | INNER_SHAREABLE
+        | ACCESS_FLAG
+        | PXN
+        | UXN
 }

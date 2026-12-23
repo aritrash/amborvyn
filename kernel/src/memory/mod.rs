@@ -3,13 +3,13 @@
  * Purpose: Coordinates physical memory discovery and early memory reservation.
  */
 
-pub mod fdt;
-pub mod map;
-pub mod reservations;
-pub mod layout;
-pub mod memblock;
 pub mod buddy;
+pub mod fdt;
+pub mod layout;
+pub mod map;
+pub mod memblock;
 pub mod mmu;
+pub mod reservations;
 
 pub fn initialize(fdt_address: usize) {
     use memblock::MemBlock;
@@ -23,7 +23,9 @@ pub fn initialize(fdt_address: usize) {
         None => {
             crate::uart_puts("[MEMORY] Device tree parsing failed\n");
             loop {
-                unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+                unsafe {
+                    core::arch::asm!("wfe", options(nomem, nostack));
+                }
             }
         }
     };
@@ -33,20 +35,38 @@ pub fn initialize(fdt_address: usize) {
     let layout = layout::current();
 
     crate::uart_puts("[MEMORY] Kernel layout:\n");
-    crate::uart_puts("  Kernel start: "); crate::uart_put_hex(layout.start); crate::uart_puts("\n");
-    crate::uart_puts("  Kernel end: "); crate::uart_put_hex(layout.end); crate::uart_puts("\n");
-    crate::uart_puts("  Vectors start: "); crate::uart_put_hex(layout.vectors_start); crate::uart_puts("\n");
-    crate::uart_puts("  Vectors end: "); crate::uart_put_hex(layout.vectors_end); crate::uart_puts("\n");
-    crate::uart_puts("  BSS start: "); crate::uart_put_hex(layout.bss_start); crate::uart_puts("\n");
-    crate::uart_puts("  BSS end: "); crate::uart_put_hex(layout.bss_end); crate::uart_puts("\n");
-    crate::uart_puts("  Stack bottom: "); crate::uart_put_hex(layout.stack_bottom); crate::uart_puts("\n");
-    crate::uart_puts("  Stack top: "); crate::uart_put_hex(layout.stack_top); crate::uart_puts("\n");
+    crate::uart_puts("  Kernel start: ");
+    crate::uart_put_hex(layout.start);
+    crate::uart_puts("\n");
+    crate::uart_puts("  Kernel end: ");
+    crate::uart_put_hex(layout.end);
+    crate::uart_puts("\n");
+    crate::uart_puts("  Vectors start: ");
+    crate::uart_put_hex(layout.vectors_start);
+    crate::uart_puts("\n");
+    crate::uart_puts("  Vectors end: ");
+    crate::uart_put_hex(layout.vectors_end);
+    crate::uart_puts("\n");
+    crate::uart_puts("  BSS start: ");
+    crate::uart_put_hex(layout.bss_start);
+    crate::uart_puts("\n");
+    crate::uart_puts("  BSS end: ");
+    crate::uart_put_hex(layout.bss_end);
+    crate::uart_puts("\n");
+    crate::uart_puts("  Stack bottom: ");
+    crate::uart_put_hex(layout.stack_bottom);
+    crate::uart_puts("\n");
+    crate::uart_puts("  Stack top: ");
+    crate::uart_put_hex(layout.stack_top);
+    crate::uart_puts("\n");
 
     crate::uart_puts("[MEMORY] Reserving FDT blob...\n");
     if !memory.reserve(fdt_address as u64, fdt_size) {
         crate::uart_puts("[MEMORY] ERROR: Failed to reserve FDT blob\n");
         loop {
-            unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+            unsafe {
+                core::arch::asm!("wfe", options(nomem, nostack));
+            }
         }
     }
 
@@ -54,7 +74,9 @@ pub fn initialize(fdt_address: usize) {
     if layout.end <= layout.start || !memory.reserve(layout.start, layout.end - layout.start) {
         crate::uart_puts("[MEMORY] ERROR: Invalid kernel image reservation\n");
         loop {
-            unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+            unsafe {
+                core::arch::asm!("wfe", options(nomem, nostack));
+            }
         }
     }
 
@@ -78,7 +100,9 @@ pub fn initialize(fdt_address: usize) {
     if !memory.validate_reservations() {
         crate::uart_puts("[MEMORY] ERROR: Reservation validation failed\n");
         loop {
-            unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+            unsafe {
+                core::arch::asm!("wfe", options(nomem, nostack));
+            }
         }
     }
 
@@ -90,7 +114,9 @@ pub fn initialize(fdt_address: usize) {
         None => {
             crate::uart_puts("[MEMORY] ERROR: Available-region capacity exceeded\n");
             loop {
-                unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+                unsafe {
+                    core::arch::asm!("wfe", options(nomem, nostack));
+                }
             }
         }
     };
@@ -99,12 +125,17 @@ pub fn initialize(fdt_address: usize) {
     crate::uart_put_hex(memory.total_reserved_memory().unwrap_or(0));
     crate::uart_puts(" bytes\n");
 
-    let available_bytes = available[..available_count].iter().flatten().try_fold(0u64, |total, region| total.checked_add(region.size));
+    let available_bytes = available[..available_count]
+        .iter()
+        .flatten()
+        .try_fold(0u64, |total, region| total.checked_add(region.size));
 
     if !buddy::initialize(&available, available_count) {
         crate::uart_puts("[MEMORY] Buddy allocator initialization failed\n");
         loop {
-            unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+            unsafe {
+                core::arch::asm!("wfe", options(nomem, nostack));
+            }
         }
     }
 
@@ -148,7 +179,9 @@ pub fn initialize(fdt_address: usize) {
     if !layout::validate(&layout) {
         crate::uart_puts("[MEMORY] ERROR: Invalid kernel section layout\n");
         loop {
-            unsafe { core::arch::asm!("wfe", options(nomem, nostack)); }
+            unsafe {
+                core::arch::asm!("wfe", options(nomem, nostack));
+            }
         }
     }
 

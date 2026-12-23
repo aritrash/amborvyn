@@ -27,6 +27,7 @@ impl BitmapFont {
     }
 
     pub fn glyph_or_fallback(&self, character: char) -> &'static [u8; FONT_HEIGHT] {
-        self.glyph(character).unwrap_or(&font_data::GLYPHS[(b'?' - FIRST_GLYPH) as usize])
+        self.glyph(character)
+            .unwrap_or(&font_data::GLYPHS[(b'?' - FIRST_GLYPH) as usize])
     }
 }

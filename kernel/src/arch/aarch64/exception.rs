@@ -5,6 +5,8 @@
 
 use core::arch::{asm, global_asm};
 
+use super::percpu::PerCpu;
+
 global_asm!(include_str!("exception.S"));
 
 const MAX_CPUS: usize = 8;
@@ -32,10 +34,10 @@ impl ExceptionState {
     }
 }
 
-static mut EXCEPTION_STATES: [ExceptionState; MAX_CPUS] = [const { ExceptionState::new() }; MAX_CPUS];
+static mut EXCEPTION_STATES: [ExceptionState; MAX_CPUS] =
+    [const { ExceptionState::new() }; MAX_CPUS];
 
 unsafe extern "C" {
-    static __exception_stacks_start: u8;
     static __exception_stack_size: u8;
     fn mmu_faulting_store(address: u64, value: u64);
     static mmu_faulting_store_recovery: u8;
@@ -43,32 +45,13 @@ unsafe extern "C" {
     static mmu_faulting_execute_recovery: u8;
 }
 
-fn current_state() -> *mut ExceptionState {
-    let state: *mut ExceptionState;
-    unsafe {
-        asm!("mrs {}, tpidr_el1", out(reg) state, options(nostack, preserves_flags));
-    }
-    state
+fn current_state() -> *mut PerCpu {
+    super::percpu::current()
 }
 
 pub fn initialize_current_cpu(cpu_slot: usize) -> bool {
-    if cpu_slot >= MAX_CPUS {
-        return false;
-    }
-
-    unsafe {
-        let stack_size = core::ptr::addr_of!(__exception_stack_size) as u64;
-        let stacks_start = core::ptr::addr_of!(__exception_stacks_start) as u64;
-        let exception_stack_top = stacks_start + ((cpu_slot as u64 + 1) * stack_size);
-
-        let state = core::ptr::addr_of_mut!(EXCEPTION_STATES).cast::<ExceptionState>().add(cpu_slot);
-
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).exception_stack_top), exception_stack_top);
-
-        asm!("msr tpidr_el1, {}", in(reg) state, options(nostack, preserves_flags));
-    }
-
-    true
+    let hardware_id = super::cpu::affinity_id(super::cpu::read_mpidr());
+    super::percpu::initialize(cpu_slot, hardware_id)
 }
 
 fn uart_hex(value: u64) {
@@ -80,7 +63,7 @@ fn uart_hex(value: u64) {
     }
 }
 
-fn verify_exception_stack(state: *mut ExceptionState) -> bool {
+fn verify_exception_stack(state: *mut PerCpu) -> bool {
     if state.is_null() {
         return false;
     }
@@ -90,20 +73,16 @@ fn verify_exception_stack(state: *mut ExceptionState) -> bool {
         asm!("mov {}, sp", out(reg) observed_sp, options(nomem, nostack, preserves_flags));
     }
 
-    let stack_top = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!((*state).exception_stack_top))
-    };
+    let stack_top =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*state).exception_stack_top)) };
 
-    let stack_size = unsafe {
-        core::ptr::addr_of!(__exception_stack_size) as u64
-    };
+    let stack_size = unsafe { core::ptr::addr_of!(__exception_stack_size) as u64 };
 
     let stack_bottom = stack_top - stack_size;
     let valid = observed_sp >= stack_bottom && observed_sp < stack_top;
 
-    let already_verified = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!((*state).stack_verified))
-    };
+    let already_verified =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*state).stack_verified)) };
 
     if !already_verified {
         crate::uart_puts("[EXCEPTION] CPU-local exception stack verification\n");
@@ -136,9 +115,18 @@ pub fn write_expect_permission_fault(address: u64, value: u64) -> bool {
     }
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).expected_fault_address), address);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).permission_fault_observed), false);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).expected_instruction_fault), false);
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*state).expected_fault_address),
+            address,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*state).permission_fault_observed),
+            false,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*state).expected_instruction_fault),
+            false,
+        );
         core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).fault_armed), true);
 
         mmu_faulting_store(address, value);
@@ -156,15 +144,27 @@ pub fn execute_expect_permission_fault(address: u64) -> bool {
     }
 
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).expected_fault_address), address);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).permission_fault_observed), false);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).expected_instruction_fault), true);
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*state).expected_fault_address),
+            address,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*state).permission_fault_observed),
+            false,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*state).expected_instruction_fault),
+            true,
+        );
         core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).fault_armed), true);
 
         mmu_faulting_execute(address);
 
         core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).fault_armed), false);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).expected_instruction_fault), false);
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*state).expected_instruction_fault),
+            false,
+        );
         core::ptr::read_volatile(core::ptr::addr_of!((*state).permission_fault_observed))
     }
 }
@@ -176,7 +176,9 @@ pub extern "C" fn rust_exception_handler(esr: u64, elr: u64, far: u64, spsr: u64
     if !state.is_null() && !verify_exception_stack(state) {
         crate::uart_puts("[EXCEPTION] FATAL: CPU-local exception stack is invalid\n");
         loop {
-            unsafe { asm!("wfe", options(nomem, nostack)); }
+            unsafe {
+                asm!("wfe", options(nomem, nostack));
+            }
         }
     }
 
@@ -189,9 +191,7 @@ pub extern "C" fn rust_exception_handler(esr: u64, elr: u64, far: u64, spsr: u64
             core::ptr::read_volatile(core::ptr::addr_of!((*state).expected_fault_address))
         };
 
-        let armed = unsafe {
-            core::ptr::read_volatile(core::ptr::addr_of!((*state).fault_armed))
-        };
+        let armed = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*state).fault_armed)) };
 
         let expected_instruction_fault = unsafe {
             core::ptr::read_volatile(core::ptr::addr_of!((*state).expected_instruction_fault))
@@ -211,15 +211,27 @@ pub extern "C" fn rust_exception_handler(esr: u64, elr: u64, far: u64, spsr: u64
         // EC 0x25: Data Abort from the current exception level.
         // FSC 0x0F: Level 3 permission fault.
         let expected_fault = if expected_instruction_fault {
-            armed && exception_class == 0x21 && fault_status == 0x0F && far == expected_address && elr == expected_address
+            armed
+                && exception_class == 0x21
+                && fault_status == 0x0F
+                && far == expected_address
+                && elr == expected_address
         } else {
-            armed && exception_class == 0x25 && fault_status == 0x0F && is_write && far == expected_address && elr == faulting_instruction
+            armed
+                && exception_class == 0x25
+                && fault_status == 0x0F
+                && is_write
+                && far == expected_address
+                && elr == faulting_instruction
         };
 
         if expected_fault {
             unsafe {
                 asm!("msr elr_el1, {}", in(reg) recovery_address, options(nostack, preserves_flags));
-                core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).permission_fault_observed), true);
+                core::ptr::write_volatile(
+                    core::ptr::addr_of_mut!((*state).permission_fault_observed),
+                    true,
+                );
                 core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).fault_armed), false);
             }
 
@@ -268,12 +280,16 @@ pub extern "C" fn rust_exception_handler(esr: u64, elr: u64, far: u64, spsr: u64
 pub extern "C" fn rust_secondary_main(logical_id: usize) -> ! {
     if !initialize_current_cpu(logical_id) {
         loop {
-            unsafe { asm!("wfe", options(nomem, nostack)); }
+            unsafe {
+                asm!("wfe", options(nomem, nostack));
+            }
         }
     }
 
     // Secondary CPUs remain parked until the CPU lifecycle subsystem activates them.
     loop {
-        unsafe { asm!("wfe", options(nomem, nostack)); }
+        unsafe {
+            asm!("wfe", options(nomem, nostack));
+        }
     }
 }

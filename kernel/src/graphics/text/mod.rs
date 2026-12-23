@@ -4,7 +4,7 @@
  */
 
 pub mod font;
-pub mod renderer;
 pub mod font_data;
+pub mod renderer;
 
 pub use renderer::TextRenderer;

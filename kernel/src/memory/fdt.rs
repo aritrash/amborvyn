@@ -38,7 +38,10 @@ pub fn discover_cpus(fdt_address: usize) -> Option<usize> {
     for entry in tree.cpus() {
         let hardware_id = entry.ids().first() as u64;
 
-        let enabled = match entry.property("status").and_then(|property| property.as_str()) {
+        let enabled = match entry
+            .property("status")
+            .and_then(|property| property.as_str())
+        {
             None | Some("okay") | Some("ok") => true,
             Some("disabled") => false,
             Some(_) => {
@@ -238,7 +241,9 @@ pub fn discover_reservations(tree: &Fdt<'_>) -> Option<super::reservations::Rese
                         };
 
                         if !reservations.add(base, size) {
-                            crate::uart_puts("[MEMORY] ERROR: Invalid or excessive reserved region\n");
+                            crate::uart_puts(
+                                "[MEMORY] ERROR: Invalid or excessive reserved region\n",
+                            );
                             return None;
                         }
 
