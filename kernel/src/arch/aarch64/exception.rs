@@ -184,3 +184,22 @@ pub extern "C" fn rust_exception_handler(esr: u64, elr: u64, far: u64, spsr: u64
         }
     }
 }
+
+/*
+ * Secondary CPU entry.
+ * Initializes CPU-local exception state after the primary CPU has completed BSS initialization.
+ */
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_secondary_main(logical_id: usize) -> ! {
+    if !initialize_current_cpu(logical_id) {
+        loop {
+            unsafe { asm!("wfe", options(nomem, nostack)); }
+        }
+    }
+
+    // Secondary CPUs remain parked until the CPU lifecycle subsystem activates them.
+    loop {
+        unsafe { asm!("wfe", options(nomem, nostack)); }
+    }
+}

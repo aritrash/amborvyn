@@ -59,11 +59,31 @@ SECTIONS
         __bss_end = .;
     }
 
-    .stack (NOLOAD) : ALIGN(4096)
+        /*
+     * Per-CPU stack reservation.
+     * Each logical CPU receives an independent bootstrap stack and
+     * an independent EL1 execution/exception stack.
+     */
+
+    .stacks (NOLOAD) : ALIGN(4096)
     {
-        __stack_bottom = .;
-        . += 0x10000;
-        __stack_top = .;
+        __stacks_start = .;
+
+        __bootstrap_stacks_start = .;
+        __bootstrap_stack_size = 0x4000;
+        . += 8 * __bootstrap_stack_size;
+        __bootstrap_stacks_end = .;
+
+        __kernel_stacks_start = .;
+        __kernel_stack_size = 0x10000;
+        . += 8 * __kernel_stack_size;
+        __kernel_stacks_end = .;
+
+        __stacks_end = .;
+
+        /* Preserve the existing CPU0 stack symbols. */
+        __stack_bottom = __kernel_stacks_start;
+        __stack_top = __kernel_stacks_start + __kernel_stack_size;
     }
 
     . = ALIGN(4096);

@@ -133,8 +133,14 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
         }
     };
 
-    // CPU-local exception state initialization for the current CPU (CPU 0)
-    if !crate::arch::aarch64::exception::initialize_current_cpu(0) {
+    // Validate the primary CPU's logical identity.
+    if boot_cpu_id != 0 {
+        uart_puts("[KERNEL] Primary CPU is not logical CPU 0. Halting.\n");
+        loop { core::hint::spin_loop(); }
+    }
+
+    // Initialize CPU-local exception state.
+    if !crate::arch::aarch64::exception::initialize_current_cpu(boot_cpu_id) {
         uart_puts("[KERNEL] CPU-local exception initialization failed.\n");
         loop { core::hint::spin_loop(); }
     }
