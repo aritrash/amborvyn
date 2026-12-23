@@ -15,9 +15,18 @@ pub fn initialize() -> Option<MountedFilesystem> {
     };
 
     uart_puts("[VIRTIO-BLK] Initializing block transport...\n");
-    if block_device.initialize(0).is_err() {
-        uart_puts("[VIRTIO-BLK] Transport initialization failed\n");
-        return None;
+    let negotiated_features = match block_device.initialize_with_features(0, crate::drivers::virtio::block::VIRTIO_BLK_F_FLUSH) {
+        Ok(features) => features,
+        Err(_) => {
+            uart_puts("[VIRTIO-BLK] Transport initialization failed\n");
+            return None;
+        }
+    };
+
+    if negotiated_features & crate::drivers::virtio::block::VIRTIO_BLK_F_FLUSH != 0 {
+        uart_puts("[VIRTIO-BLK] Device-level FLUSH supported\n");
+    } else {
+        uart_puts("[VIRTIO-BLK] Device-level FLUSH unavailable\n");
     }
     uart_puts("[VIRTIO-BLK] Transport initialized\n");
 
@@ -30,13 +39,19 @@ pub fn initialize() -> Option<MountedFilesystem> {
     };
     uart_puts("[VIRTIO-BLK] Request queue initialized\n");
 
-    let mut storage = match BlockDevice::initialize(&block_device, queue) {
+    let mut storage = match BlockDevice::initialize(&block_device, queue, negotiated_features) {
         Ok(storage) => storage,
         Err(_) => {
             uart_puts("[VIRTIO-BLK] Block device initialization failed\n");
             return None;
         }
     };
+
+    uart_puts("[VIRTIO-BLK] Testing device-level FLUSH...\n");
+    match storage.flush() {
+        Ok(()) => uart_puts("[VIRTIO-BLK] Device-level FLUSH PASSED\n"),
+        Err(_) => uart_puts("[VIRTIO-BLK] Device-level FLUSH FAILED\n"),
+    }
 
     diagnostics::test_block_device(&mut storage);
     diagnostics::inspect_sector_zero(&mut storage);
@@ -77,6 +92,11 @@ pub fn initialize() -> Option<MountedFilesystem> {
 
     uart_puts("[FAT] Filesystem mounted successfully\n");
     diagnostics::inspect_filesystem(&filesystem);
-    uart_puts("[STORAGE] Read-only mount retained\n");
+    diagnostics::test_fat_write(&filesystem);
+    diagnostics::test_fat_overwrite(&filesystem);
+    diagnostics::test_fat_append(&filesystem);
+    diagnostics::test_fat_delete(&filesystem);
+    diagnostics::test_persistence(&filesystem);
+    uart_puts("[STORAGE] Writable FAT32 mount retained\n");
     Some(filesystem)
 }

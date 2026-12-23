@@ -56,7 +56,14 @@ impl SectorReader {
 
         crate::uart_puts("[SECTOR-READER] Reading original bytes...\n");
         match self.read(&mut original) {
-            Ok(TEST_LENGTH) => crate::uart_puts("[SECTOR-READER] Original read PASSED\n"),
+            Ok(TEST_LENGTH) => {
+                crate::uart_puts("[SECTOR-READER] Original read PASSED\n");
+                if self.seek(SeekFrom::Start(TEST_OFFSET)).is_err() {
+                    crate::uart_puts("[SECTOR-READER] Pre-write seek FAILED\n");
+                    let _ = self.seek(SeekFrom::Start(original_position));
+                    return Err(ErrorKind::Other);
+                }
+            }
             _ => {
                 crate::uart_puts("[SECTOR-READER] Original read FAILED\n");
                 let _ = self.seek(SeekFrom::Start(original_position));
@@ -224,9 +231,7 @@ impl Write for SectorReader {
     }
 
     fn flush(&mut self) -> Result<(), HadrisError<ErrorKind>> {
-        // Sector writes complete synchronously. A device-level FLUSH request
-        // will be added once VirtIO FLUSH support is negotiated.
-        Ok(())
+        self.device.flush().map_err(|_| HadrisError::from_kind(ErrorKind::Other))
     }
 }
 

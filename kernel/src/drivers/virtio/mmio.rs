@@ -71,46 +71,7 @@ impl VirtioMmioDevice {
     }
 
     pub fn initialize(&self, driver_features: u32) -> Result<(), VirtioError> {
-        if self.version != VIRTIO_VERSION_LEGACY {
-            return Err(VirtioError::UnsupportedVersion);
-        }
-
-        if self.read(REG_MAGIC) != VIRTIO_MAGIC || self.read(REG_DEVICE_ID) != self.device_id {
-            return Err(VirtioError::InvalidDevice);
-        }
-
-        self.write(REG_STATUS, 0);
-
-        let mut reset_complete = false;
-        for _ in 0..100_000 {
-            if self.read(REG_STATUS) == 0 {
-                reset_complete = true;
-                break;
-            }
-        }
-
-        if !reset_complete {
-            return Err(VirtioError::ResetTimeout);
-        }
-
-        self.update_status(STATUS_ACKNOWLEDGE);
-        self.update_status(STATUS_DRIVER);
-
-        let device_features = self.read(REG_DEVICE_FEATURES);
-        if driver_features & !device_features != 0 {
-            self.update_status(STATUS_FAILED);
-            return Err(VirtioError::UnsupportedFeatures);
-        }
-
-        self.write(REG_DRIVER_FEATURES, driver_features);
-        self.update_status(STATUS_FEATURES_OK);
-
-        if self.read(REG_STATUS) & STATUS_FEATURES_OK == 0 {
-            self.update_status(STATUS_FAILED);
-            return Err(VirtioError::FeatureNegotiationFailed);
-        }
-
-        Ok(())
+        self.initialize_with_features(driver_features, 0).map(|_| ())
     }
 
     pub fn mark_driver_ready(&self) -> Result<(), VirtioError> {
@@ -125,6 +86,38 @@ impl VirtioMmioDevice {
         }
 
         Ok(())
+    }
+
+    pub fn initialize_with_features(&self, required_features: u32, optional_features: u32) -> Result<u32, VirtioError> {
+        if self.version != VIRTIO_VERSION_LEGACY { return Err(VirtioError::UnsupportedVersion); }
+        if self.read(REG_MAGIC) != VIRTIO_MAGIC || self.read(REG_DEVICE_ID) != self.device_id { return Err(VirtioError::InvalidDevice); }
+
+        self.write(REG_STATUS, 0);
+        let mut reset_complete = false;
+        for _ in 0..100_000 {
+            if self.read(REG_STATUS) == 0 { reset_complete = true; break; }
+        }
+        if !reset_complete { return Err(VirtioError::ResetTimeout); }
+
+        self.update_status(STATUS_ACKNOWLEDGE);
+        self.update_status(STATUS_DRIVER);
+
+        let device_features = self.read(REG_DEVICE_FEATURES);
+        if required_features & !device_features != 0 {
+            self.update_status(STATUS_FAILED);
+            return Err(VirtioError::UnsupportedFeatures);
+        }
+
+        let negotiated_features = required_features | (optional_features & device_features);
+        self.write(REG_DRIVER_FEATURES, negotiated_features);
+        self.update_status(STATUS_FEATURES_OK);
+
+        if self.read(REG_STATUS) & STATUS_FEATURES_OK == 0 {
+            self.update_status(STATUS_FAILED);
+            return Err(VirtioError::FeatureNegotiationFailed);
+        }
+
+        Ok(negotiated_features)
     }
 }
 

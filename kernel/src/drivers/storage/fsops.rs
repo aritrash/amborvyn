@@ -35,8 +35,16 @@ pub fn list(filesystem: &MountedFilesystem, path: &str) -> Result<alloc::vec::Ve
     filesystem.list(path)
 }
 
-pub fn write(_filesystem: &MountedFilesystem, _path: &str, _input: &[u8]) -> Result<usize, ErrorKind> {
-    Err(ErrorKind::Unsupported)
+pub fn write(filesystem: &MountedFilesystem, path: &str, input: &[u8]) -> Result<usize, ErrorKind> {
+    filesystem.write_file(path, input)
+}
+
+pub fn append(filesystem: &MountedFilesystem, path: &str, input: &[u8]) -> Result<usize, ErrorKind> {
+    filesystem.append_file(path, input)
+}
+
+pub fn delete(filesystem: &MountedFilesystem, path: &str) -> Result<(), ErrorKind> {
+    filesystem.delete_file(path)
 }
 
 pub fn execute(_filesystem: &MountedFilesystem, _path: &str) -> Result<(), ErrorKind> {
