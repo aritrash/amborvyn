@@ -1,0 +1,8 @@
+# Raspberry Pi 4 settings for Amborvyn's BCM2711 mini-UART and HDMI console.
+arm_64bit=1
+kernel=kernel8.img
+enable_uart=1
+core_freq=250
+hdmi_force_hotplug=1
+hdmi_group=2
+hdmi_mode=85

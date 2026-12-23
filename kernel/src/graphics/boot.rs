@@ -127,6 +127,7 @@ pub fn initialize(boot_progress: &mut BootProgress) {
                                                 } else {
                                                     uart_puts("[SPLASH] Logo rendering failed\n");
                                                 }
+                                                crate::console::logger::attach_display(framebuffer, queue);
                                             }
                                             Err(_) => uart_puts(
                                                 "[BOOT] Final progress presentation failed\n",

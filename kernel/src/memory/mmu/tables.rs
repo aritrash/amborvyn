@@ -6,10 +6,7 @@
 use super::descriptors::{self, L1_BLOCK_SIZE, L2_BLOCK_SIZE};
 
 const TABLE_ENTRIES: usize = 512;
-const RAM_BASE: u64 = 0x4000_0000;
-const GIC_BASE: u64 = 0x0800_0000;
-const UART_BASE: u64 = 0x0900_0000;
-const VIRTIO_BASE: u64 = 0x0A00_0000;
+const RAM_BASE: u64 = crate::platform::RAM_BASE;
 const ADDRESS_SPACE_SIZE: u64 = 1 << 39;
 const TEST_VIRTUAL_ADDRESS: u64 = 0x8000_0000;
 const PAGE_SIZE: u64 = descriptors::PAGE_SIZE;
@@ -309,13 +306,13 @@ pub fn initialize() -> bool {
             return false;
         }
 
-        // Install the permanent device mapping hierarchy.
+        // Install the permanent platform MMIO mapping hierarchy.
         core::ptr::write_volatile(
-            core::ptr::addr_of_mut!((*l1).entries[0]),
+            core::ptr::addr_of_mut!((*l1).entries[crate::platform::DEVICE_L1_INDEX]),
             descriptors::table_descriptor(l2_address),
         );
 
-        for address in [GIC_BASE, UART_BASE, VIRTIO_BASE] {
+        for address in crate::platform::DEVICE_MAPPINGS.iter().copied() {
             let index = l2_index(address);
             core::ptr::write_volatile(
                 core::ptr::addr_of_mut!((*l2).entries[index]),
@@ -329,7 +326,7 @@ pub fn initialize() -> bool {
         crate::uart_put_hex(l2_address);
         crate::uart_puts("\n");
 
-        for address in [GIC_BASE, UART_BASE, VIRTIO_BASE] {
+        for address in crate::platform::DEVICE_MAPPINGS.iter().copied() {
             crate::uart_puts("[MMU] Device identity mapping prepared: ");
             crate::uart_put_hex(address);
             crate::uart_puts(" (2 MiB, Device-nGnRnE, XN)\n");
@@ -372,7 +369,7 @@ pub fn initialize() -> bool {
 
         // Publish the complete RAM hierarchy only after successful construction.
         core::ptr::write_volatile(
-            core::ptr::addr_of_mut!((*l1).entries[1]),
+            core::ptr::addr_of_mut!((*l1).entries[crate::platform::RAM_L1_INDEX]),
             descriptors::table_descriptor(ram_l2_address),
         );
         core::ptr::write_volatile(
@@ -402,17 +399,16 @@ pub fn validate() -> bool {
             return false;
         }
 
-        let l1_entry_0 = core::ptr::read_volatile(core::ptr::addr_of!((*l1).entries[0]));
-        let l1_entry_1 = core::ptr::read_volatile(core::ptr::addr_of!((*l1).entries[1]));
+        let device_l1_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l1).entries[crate::platform::DEVICE_L1_INDEX]));
+        let ram_l1_entry = core::ptr::read_volatile(core::ptr::addr_of!((*l1).entries[crate::platform::RAM_L1_INDEX]));
 
-        // Verify the permanent device table descriptor.
-        if l1_entry_0 & 0b11 != 0b11 || l1_entry_0 & descriptors::OUTPUT_ADDRESS_MASK != l2_address
-        {
+        // Verify the permanent platform MMIO table descriptor.
+        if device_l1_entry & 0b11 != 0b11 || device_l1_entry & descriptors::OUTPUT_ADDRESS_MASK != l2_address {
             return false;
         }
 
         // Verify the permanent RAM L2 table descriptor.
-        if l1_entry_1 & 0b11 != 0b11 {
+        if ram_l1_entry & 0b11 != 0b11 {
             return false;
         }
 
@@ -420,7 +416,7 @@ pub fn validate() -> bool {
 
         if ram_l2_address == 0
             || ram_l2_address & 0xFFF != 0
-            || l1_entry_1 & descriptors::OUTPUT_ADDRESS_MASK != ram_l2_address
+            || ram_l1_entry & descriptors::OUTPUT_ADDRESS_MASK != ram_l2_address
         {
             return false;
         }
@@ -486,7 +482,7 @@ pub fn validate() -> bool {
         }
 
         // Verify each MMIO block independently.
-        for address in [GIC_BASE, UART_BASE, VIRTIO_BASE] {
+        for address in crate::platform::DEVICE_MAPPINGS.iter().copied() {
             let entry =
                 core::ptr::read_volatile(core::ptr::addr_of!((*l2).entries[l2_index(address)]));
 
@@ -511,7 +507,7 @@ pub fn validate() -> bool {
     crate::uart_puts("[MMU] Kernel rodata: read-only and execute-never\n");
     crate::uart_puts("[MMU] Kernel data/BSS/stack: read-write and execute-never\n");
     crate::uart_puts("[MMU] Ordinary RAM: read-write and execute-never\n");
-    crate::uart_puts("[MMU] GIC, UART and VirtIO MMIO mappings: verified\n");
+    crate::uart_puts("[MMU] Platform MMIO mappings: verified\n");
 
     true
 }

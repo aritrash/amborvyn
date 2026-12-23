@@ -9,7 +9,10 @@ use crate::memory::buddy;
 const TEST_VIRTUAL_ADDRESS_1: u64 = 0x8000_0000;
 const TEST_VIRTUAL_ADDRESS_2: u64 = 0x8000_1000;
 const TEST_VIRTUAL_ADDRESS_3: u64 = 0x8020_0000;
+#[cfg(not(feature = "pi4"))]
 const RAM_IDENTITY_ADDRESS: u64 = 0x4000_0000;
+#[cfg(feature = "pi4")]
+const RAM_IDENTITY_ADDRESS: u64 = 0x0000_0000;
 
 const TEST_PATTERN_1: u64 = 0xA6B0_2026_CAFE_BABE;
 const TEST_PATTERN_2: u64 = 0xDEAD_BEEF_1234_5678;
@@ -25,7 +28,10 @@ fn verify_transactional_allocation(physical_address: u64) -> bool {
     crate::uart_puts("\n[MMU] Testing buddy-backed page-table allocation...\n");
 
     const BASE: u64 = 0x8000_0000;
+    #[cfg(not(feature = "pi4"))]
     const SECOND_L1_ADDRESS: u64 = 0xC000_0000;
+    #[cfg(feature = "pi4")]
+    const SECOND_L1_ADDRESS: u64 = 0x1_0000_0000;
     const MAPPINGS: usize = 30;
     const L2_STRIDE: u64 = 0x20_0000;
 

@@ -21,13 +21,37 @@ impl ReservationSet {
     }
 
     pub fn add(&mut self, base: u64, size: u64) -> bool {
-        if size == 0 || base.checked_add(size).is_none() || self.count == MAX_RESERVATIONS {
-            return false;
+        let Some(mut end) = base.checked_add(size) else { return false; };
+        if size == 0 { return false; }
+        let mut start = base;
+        let mut index = 0usize;
+
+        // Keep entries sorted and merge overlapping or adjacent ranges. Pi firmware
+        // can describe the same carve-out in both /memreserve/ and /reserved-memory.
+        while index < self.count {
+            let Some(existing) = self.entries[index] else { return false; };
+            let Some(existing_end) = existing.end() else { return false; };
+            if existing_end < start {
+                index += 1;
+                continue;
+            }
+            if end < existing.base { break; }
+            start = start.min(existing.base);
+            end = end.max(existing_end);
+            for move_index in index + 1..self.count {
+                self.entries[move_index - 1] = self.entries[move_index];
+            }
+            self.count -= 1;
+            self.entries[self.count] = None;
         }
 
-        self.entries[self.count] = Some(MemoryRegion {
-            base,
-            size,
+        if self.count == MAX_RESERVATIONS { return false; }
+        for move_index in (index..self.count).rev() {
+            self.entries[move_index + 1] = self.entries[move_index];
+        }
+        self.entries[index] = Some(MemoryRegion {
+            base: start,
+            size: end - start,
             region_type: MemoryRegionType::Reserved,
         });
         self.count += 1;

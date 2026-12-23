@@ -121,15 +121,22 @@ pub fn inspect(fdt_address: usize, memblock: &mut super::memblock::MemBlock) -> 
         }
     };
 
-    let reservations = match discover_reservations(&tree) {
+    let reservations = match discover_reservations(&tree, fdt_address as u64) {
         Some(reservations) => reservations,
         None => return None,
     };
 
     for region in reservations.regions() {
-        if !memblock.reserve(region.base, region.size) {
-            crate::uart_puts("[FDT] ERROR: Failed to import reservation into MemBlock\n");
-            return None;
+        #[cfg(feature = "pi4")]
+        let clipped = clip_to_managed_ram(region.base, region.size);
+        #[cfg(not(feature = "pi4"))]
+        let clipped = Some((region.base, region.size));
+
+        if let Some((base, size)) = clipped {
+            if !memblock.reserve(base, size) {
+                crate::uart_puts("[FDT] ERROR: Failed to import reservation into MemBlock\n");
+                return None;
+            }
         }
     }
 
@@ -153,13 +160,13 @@ pub fn inspect(fdt_address: usize, memblock: &mut super::memblock::MemBlock) -> 
             }
         };
 
-        let end = match base.checked_add(size) {
-            Some(end) => end,
-            None => {
-                crate::uart_puts("[MEMORY] ERROR: RAM region address overflow\n");
-                return None;
-            }
-        };
+        #[cfg(feature = "pi4")]
+        let clipped = clip_to_managed_ram(base, size);
+        #[cfg(not(feature = "pi4"))]
+        let clipped = Some((base, size));
+
+        let Some((base, size)) = clipped else { continue; };
+        let end = base + size;
 
         if !memblock.add_memory(base, size) {
             crate::uart_puts("[MEMORY] ERROR: Failed to register RAM region\n");
@@ -201,27 +208,76 @@ pub fn inspect(fdt_address: usize, memblock: &mut super::memblock::MemBlock) -> 
     Some(total_size as u64)
 }
 
-pub fn discover_reservations(tree: &Fdt<'_>) -> Option<super::reservations::ReservationSet> {
+#[cfg(feature = "pi4")]
+fn clip_to_managed_ram(base: u64, size: u64) -> Option<(u64, u64)> {
+    let end = base.checked_add(size)?;
+    let start = base.max(crate::platform::RAM_BASE);
+    let clipped_end = end.min(crate::platform::RAM_END);
+    (clipped_end > start).then_some((start, clipped_end - start))
+}
+
+pub fn discover_reservations(tree: &Fdt<'_>, fdt_address: u64) -> Option<super::reservations::ReservationSet> {
     use super::reservations::ReservationSet;
+    #[cfg(not(feature = "pi4"))]
+    let _ = fdt_address;
 
     crate::uart_puts("[MEMORY] Discovering FDT reservations...\n");
 
     let mut reservations = ReservationSet::new();
 
+    #[cfg(feature = "pi4")]
+    if let Some((framebuffer_base, framebuffer_size)) = crate::platform::bcm2711::mailbox::framebuffer_allocation() {
+        let framebuffer_end = framebuffer_base.checked_add(framebuffer_size)?;
+        for ram in tree.memory().regions() {
+            let ram_base = ram.starting_address as usize as u64;
+            let Some(ram_size) = ram.size.map(|size| size as u64) else { continue; };
+            let ram_end = ram_base.checked_add(ram_size)?;
+            let start = framebuffer_base.max(ram_base).max(crate::platform::RAM_BASE);
+            let end = framebuffer_end.min(ram_end).min(crate::platform::RAM_END);
+            if end > start {
+                if !reservations.add(start, end - start) {
+                    crate::uart_puts("[MEMORY] ERROR: Failed to reserve the firmware framebuffer allocation\n");
+                    return None;
+                }
+                crate::uart_puts("[MEMORY] Firmware framebuffer reserved | Base: ");
+                crate::uart_put_hex(start);
+                crate::uart_puts(" | Size: ");
+                crate::uart_put_hex(end - start);
+                crate::uart_puts("\n");
+            }
+        }
+    }
+
+    #[cfg(feature = "pi4")]
+    if let Some((base, size)) = clip_to_managed_ram(fdt_address, tree.total_size() as u64) {
+        if !reservations.add(base, size) {
+            crate::uart_puts("[MEMORY] ERROR: Failed to reserve the FDT blob\n");
+            return None;
+        }
+    } else {
+        crate::uart_puts("[MEMORY] FDT blob is outside the managed 1 GiB Pi arena; reservation skipped\n");
+    }
+
     for reservation in tree.memory_reservations() {
         let base = reservation.address() as usize as u64;
         let size = reservation.size() as u64;
 
-        if !reservations.add(base, size) {
-            crate::uart_puts("[MEMORY] ERROR: Invalid or excessive FDT reservation\n");
-            return None;
-        }
+        #[cfg(feature = "pi4")]
+        let clipped = clip_to_managed_ram(base, size);
+        #[cfg(not(feature = "pi4"))]
+        let clipped = Some((base, size));
 
-        crate::uart_puts("[MEMORY] FDT reserved region | Base: ");
-        crate::uart_put_hex(base);
-        crate::uart_puts(" | Size: ");
-        crate::uart_put_hex(size);
-        crate::uart_puts("\n");
+        if let Some((reserved_base, reserved_size)) = clipped {
+            if !reservations.add(reserved_base, reserved_size) {
+                crate::uart_puts("[MEMORY] ERROR: Invalid or excessive FDT reservation\n");
+                return None;
+            }
+            crate::uart_puts("[MEMORY] FDT reserved region | Base: ");
+            crate::uart_put_hex(reserved_base);
+            crate::uart_puts(" | Size: ");
+            crate::uart_put_hex(reserved_size);
+            crate::uart_puts("\n");
+        }
     }
 
     if let Some(node) = tree.find_node("/reserved-memory") {
@@ -240,20 +296,26 @@ pub fn discover_reservations(tree: &Fdt<'_>) -> Option<super::reservations::Rese
                             }
                         };
 
-                        if !reservations.add(base, size) {
-                            crate::uart_puts(
-                                "[MEMORY] ERROR: Invalid or excessive reserved region\n",
-                            );
-                            return None;
-                        }
+                        #[cfg(feature = "pi4")]
+                        let clipped = clip_to_managed_ram(base, size);
+                        #[cfg(not(feature = "pi4"))]
+                        let clipped = Some((base, size));
 
-                        crate::uart_puts("[MEMORY] Reserved node: ");
-                        crate::uart_puts(child.name);
-                        crate::uart_puts(" | Base: ");
-                        crate::uart_put_hex(base);
-                        crate::uart_puts(" | Size: ");
-                        crate::uart_put_hex(size);
-                        crate::uart_puts("\n");
+                        if let Some((reserved_base, reserved_size)) = clipped {
+                            if !reservations.add(reserved_base, reserved_size) {
+                                crate::uart_puts(
+                                    "[MEMORY] ERROR: Invalid or excessive reserved region\n",
+                                );
+                                return None;
+                            }
+                            crate::uart_puts("[MEMORY] Reserved node: ");
+                            crate::uart_puts(child.name);
+                            crate::uart_puts(" | Base: ");
+                            crate::uart_put_hex(reserved_base);
+                            crate::uart_puts(" | Size: ");
+                            crate::uart_put_hex(reserved_size);
+                            crate::uart_puts("\n");
+                        }
                     }
                 }
                 None => {

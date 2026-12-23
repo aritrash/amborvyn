@@ -111,7 +111,10 @@ pub fn initialize(fdt_address: usize, boot_progress: &mut BootProgress) {
     uart_puts("ARM64 Kernel Initialization\n");
     uart_puts("------------------------------------\n");
     uart_puts("[ OK ] Rust kernel entry reached\n");
+    #[cfg(not(feature = "pi4"))]
     uart_puts("[ OK ] PL011 UART initialized\n");
+    #[cfg(feature = "pi4")]
+    uart_puts("[ OK ] BCM2711 mini-UART initialized\n");
     uart_puts("[ OK ] Bootstrap stack established\n");
     uart_puts("------------------------------------\n");
     uart_puts("KERNEL STATUS: RUNNING\n");

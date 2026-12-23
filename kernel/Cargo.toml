@@ -13,3 +13,8 @@ spin = { version = "=0.12.3", default-features = false, features = ["mutex", "sp
 hadris-io = { version = "=2.5.0", default-features = false, features = ["sync"] }
 hadris-part = { version = "=2.5.0", default-features = false, features = ["alloc", "sync", "read"] }
 hadris-fat = { version = "=2.5.0", default-features = false, features = ["alloc", "sync", "read", "write", "lfn"] }
+[features]
+default = ["desktop"]
+desktop = []
+mobile = []
+pi4 = []

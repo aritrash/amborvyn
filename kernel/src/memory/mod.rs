@@ -62,7 +62,13 @@ pub fn initialize(fdt_address: usize) {
     crate::uart_puts("\n");
 
     crate::uart_puts("[MEMORY] Reserving FDT blob...\n");
-    if !memory.reserve(fdt_address as u64, fdt_size) {
+    #[cfg(not(feature = "pi4"))]
+    let fdt_reservation_ok = memory.reserve(fdt_address as u64, fdt_size);
+    // The Pi FDT blob is already merged with firmware reservations during FDT
+    // discovery. Re-reserving it here could create a duplicate overlapping range.
+    #[cfg(feature = "pi4")]
+    let fdt_reservation_ok = { let _ = fdt_size; true };
+    if !fdt_reservation_ok {
         crate::uart_puts("[MEMORY] ERROR: Failed to reserve FDT blob\n");
         loop {
             unsafe {
@@ -110,7 +116,7 @@ pub fn initialize(fdt_address: usize) {
     crate::uart_puts("[MEMORY] Reservation validation successful\n");
 
     let mut available = [None; memblock::MAX_AVAILABLE_REGIONS];
-    let available_count = match memory.available_regions(&mut available) {
+    let mut available_count = match memory.available_regions(&mut available) {
         Some(count) => count,
         None => {
             crate::uart_puts("[MEMORY] ERROR: Available-region capacity exceeded\n");
@@ -121,6 +127,36 @@ pub fn initialize(fdt_address: usize) {
             }
         }
     };
+
+    #[cfg(feature = "pi4")]
+    {
+        // The first-stage Pi allocator deliberately manages the first 1 GiB only.
+        // Discard firmware workspace below the loaded image and any RAM outside that arena.
+        let mut output_count = 0usize;
+        for index in 0..available_count {
+            if let Some(region) = available[index] {
+                if let Some(region_end) = region.end() {
+                    let start = region.base.max(layout.end).max(crate::platform::RAM_BASE);
+                    let end = region_end.min(crate::platform::RAM_END) & !0xFFF;
+                    let start = start.saturating_add(0xFFF) & !0xFFF;
+                    if end > start {
+                        available[output_count] = Some(map::MemoryRegion {
+                            base: start,
+                            size: end - start,
+                            region_type: map::MemoryRegionType::Ram,
+                        });
+                        output_count += 1;
+                    }
+                }
+            }
+        }
+        for slot in available.iter_mut().skip(output_count) { *slot = None; }
+        available_count = output_count;
+        if available_count == 0 {
+            crate::uart_puts("[MEMORY] ERROR: No allocatable Pi RAM remains in the managed arena\n");
+            loop { unsafe { core::arch::asm!("wfe", options(nomem, nostack)); } }
+        }
+    }
 
     crate::uart_puts("[MEMORY] Total reserved: ");
     crate::uart_put_hex(memory.total_reserved_memory().unwrap_or(0));

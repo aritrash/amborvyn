@@ -9,7 +9,7 @@ use the_buddy_system::{Buddy, Page};
 use super::map::MemoryRegion;
 
 pub const PAGE_SIZE: u64 = 4096;
-pub const ARENA_BASE: u64 = 0x4000_0000;
+pub const ARENA_BASE: u64 = crate::platform::RAM_BASE;
 pub const ARENA_SIZE: u64 = 0x4000_0000;
 pub const ARENA_PAGES: usize = (ARENA_SIZE / PAGE_SIZE) as usize;
 pub const NR_PAGE_ORDERS: usize = 11;

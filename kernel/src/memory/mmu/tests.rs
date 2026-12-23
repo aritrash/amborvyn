@@ -76,6 +76,7 @@ pub fn verify_accesses() -> bool {
         return false;
     }
 
+    #[cfg(not(feature = "pi4"))]
     if !verify_virtio() {
         return false;
     }

@@ -5,16 +5,16 @@
  */
 
 use super::color::Color;
-use super::framebuffer::{DISPLAY_HEIGHT, DISPLAY_WIDTH, Framebuffer};
+use super::framebuffer::Framebuffer;
 
 impl Framebuffer {
     pub fn fill_rect(&self, x: usize, y: usize, width: usize, height: usize, color: Color) {
-        if x >= DISPLAY_WIDTH || y >= DISPLAY_HEIGHT || width == 0 || height == 0 {
-            return;
-        }
+        let display_width = self.width as usize;
+        let display_height = self.height as usize;
+        if x >= display_width || y >= display_height || width == 0 || height == 0 { return; }
 
-        let right = x.saturating_add(width).min(DISPLAY_WIDTH);
-        let bottom = y.saturating_add(height).min(DISPLAY_HEIGHT);
+        let right = x.saturating_add(width).min(display_width);
+        let bottom = y.saturating_add(height).min(display_height);
 
         for row in y..bottom {
             for column in x..right {
@@ -79,11 +79,9 @@ impl Framebuffer {
     }
 
     pub fn draw_gradient(&self, start: Color, end: Color, horizontal: bool) {
-        let length = if horizontal {
-            DISPLAY_WIDTH
-        } else {
-            DISPLAY_HEIGHT
-        };
+        let display_width = self.width as usize;
+        let display_height = self.height as usize;
+        let length = if horizontal { display_width } else { display_height };
 
         for position in 0..length {
             let interpolate = |a: u8, b: u8| -> u8 {
@@ -98,9 +96,9 @@ impl Framebuffer {
             );
 
             if horizontal {
-                self.fill_rect(position, 0, 1, DISPLAY_HEIGHT, color);
+                self.fill_rect(position, 0, 1, display_height, color);
             } else {
-                self.fill_rect(0, position, DISPLAY_WIDTH, 1, color);
+                self.fill_rect(0, position, display_width, 1, color);
             }
         }
     }

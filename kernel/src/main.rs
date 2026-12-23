@@ -39,9 +39,11 @@ mod console;
 mod drivers;
 mod graphics;
 mod memory;
+mod platform;
 
 use core::arch::global_asm;
-pub(crate) use console::uart::{uart_init, uart_putc, uart_put_dec, uart_put_hex, uart_puts};
+pub(crate) use console::uart::uart_init;
+use console::logger::{write_byte as uart_putc, write_dec as uart_put_dec, write_hex as uart_put_hex, write_str as uart_puts};
 
 extern crate alloc;
 
@@ -51,7 +53,11 @@ extern crate alloc;
  *   the path. But if you are sane, DO NOT TOUCH THIS.
  */
 
+#[cfg(not(feature = "pi4"))]
 global_asm!(include_str!("../../boot/aarch64/boot.S"));
+
+#[cfg(feature = "pi4")]
+global_asm!(include_str!("../../boot/aarch64/boot-pi4.S"));
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_main(fdt_address: usize) -> ! {
@@ -66,6 +72,23 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
 
     // Initialize the UART for serial output
     uart_init();
+
+    // Bring up the Pi HDMI console before the shared boot sequence so early
+    // CPU, FDT, memory and MMU diagnostics are mirrored from the beginning.
+    #[cfg(all(feature = "pi4", feature = "desktop"))]
+    {
+        uart_puts("[PI4] Initializing BCM2711 HDMI framebuffer...\n");
+        match graphics::pi4::initialize() {
+            Some(framebuffer) => {
+                console::logger::attach_direct_framebuffer(framebuffer);
+                uart_puts("[PI4] HDMI console attached; UART output is mirrored\n");
+            }
+            None => uart_puts("[PI4] HDMI framebuffer unavailable; continuing on mini-UART\n"),
+        }
+    }
+
+    #[cfg(all(feature = "pi4", not(feature = "desktop")))]
+    uart_puts("[PI4] HDMI boot log console disabled by the selected mobile profile\n");
 
     boot::sequence::initialize(fdt_address, &mut boot_progress);
 
@@ -83,10 +106,12 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
      *   drivers for devices such as VirtIO, PCI, USB, etc.
      */
 
-    // Initialize persistent storage independently of the GPU.
-    let _mounted_filesystem = drivers::storage::boot::initialize();
-
-    graphics::boot::initialize(&mut boot_progress);
+    #[cfg(not(feature = "pi4"))]
+    {
+        // Initialize persistent storage independently of the GPU.
+        let _mounted_filesystem = drivers::storage::boot::initialize();
+        graphics::boot::initialize(&mut boot_progress);
+    }
 
     // Wait for events (wfe) infinite loop to keep the kernel running
     loop {
