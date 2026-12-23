@@ -59,12 +59,10 @@ SECTIONS
         __bss_end = .;
     }
 
-        /*
-     * Per-CPU stack reservation.
-     * Each logical CPU receives an independent bootstrap stack and
-     * an independent EL1 execution/exception stack.
-     */
-
+    /*
+    * Per-CPU stack reservation.
+    * Each logical CPU receives an independent bootstrap, kernel and exception stack.
+    */
     .stacks (NOLOAD) : ALIGN(4096)
     {
         __stacks_start = .;
@@ -78,6 +76,11 @@ SECTIONS
         __kernel_stack_size = 0x10000;
         . += 8 * __kernel_stack_size;
         __kernel_stacks_end = .;
+
+        __exception_stacks_start = .;
+        __exception_stack_size = 0x4000;
+        . += 8 * __exception_stack_size;
+        __exception_stacks_end = .;
 
         __stacks_end = .;
 

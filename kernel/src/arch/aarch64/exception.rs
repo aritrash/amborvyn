@@ -1,6 +1,6 @@
 /*
  * Filename: exception.rs
- * Purpose: Handles AArch64 exceptions using per-CPU state and supports controlled MMU permission-fault recovery.
+ * Purpose: Handles AArch64 exceptions using CPU-local exception stacks and controlled MMU permission-fault recovery.
  */
 
 use core::arch::{asm, global_asm};
@@ -15,17 +15,28 @@ struct ExceptionState {
     fault_armed: bool,
     permission_fault_observed: bool,
     expected_instruction_fault: bool,
+    exception_stack_top: u64,
+    stack_verified: bool,
 }
 
 impl ExceptionState {
     const fn new() -> Self {
-        Self { expected_fault_address: 0, fault_armed: false, permission_fault_observed: false, expected_instruction_fault: false }
+        Self {
+            expected_fault_address: 0,
+            fault_armed: false,
+            permission_fault_observed: false,
+            expected_instruction_fault: false,
+            exception_stack_top: 0,
+            stack_verified: false,
+        }
     }
 }
 
 static mut EXCEPTION_STATES: [ExceptionState; MAX_CPUS] = [const { ExceptionState::new() }; MAX_CPUS];
 
 unsafe extern "C" {
+    static __exception_stacks_start: u8;
+    static __exception_stack_size: u8;
     fn mmu_faulting_store(address: u64, value: u64);
     static mmu_faulting_store_recovery: u8;
     fn mmu_faulting_execute(address: u64);
@@ -46,7 +57,14 @@ pub fn initialize_current_cpu(cpu_slot: usize) -> bool {
     }
 
     unsafe {
+        let stack_size = core::ptr::addr_of!(__exception_stack_size) as u64;
+        let stacks_start = core::ptr::addr_of!(__exception_stacks_start) as u64;
+        let exception_stack_top = stacks_start + ((cpu_slot as u64 + 1) * stack_size);
+
         let state = core::ptr::addr_of_mut!(EXCEPTION_STATES).cast::<ExceptionState>().add(cpu_slot);
+
+        core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).exception_stack_top), exception_stack_top);
+
         asm!("msr tpidr_el1, {}", in(reg) state, options(nostack, preserves_flags));
     }
 
@@ -60,6 +78,54 @@ fn uart_hex(value: u64) {
     for shift in (0..16).rev() {
         crate::uart_putc(HEX[((value >> (shift * 4)) & 0xF) as usize]);
     }
+}
+
+fn verify_exception_stack(state: *mut ExceptionState) -> bool {
+    if state.is_null() {
+        return false;
+    }
+
+    let observed_sp: u64;
+    unsafe {
+        asm!("mov {}, sp", out(reg) observed_sp, options(nomem, nostack, preserves_flags));
+    }
+
+    let stack_top = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!((*state).exception_stack_top))
+    };
+
+    let stack_size = unsafe {
+        core::ptr::addr_of!(__exception_stack_size) as u64
+    };
+
+    let stack_bottom = stack_top - stack_size;
+    let valid = observed_sp >= stack_bottom && observed_sp < stack_top;
+
+    let already_verified = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!((*state).stack_verified))
+    };
+
+    if !already_verified {
+        crate::uart_puts("[EXCEPTION] CPU-local exception stack verification\n");
+        crate::uart_puts("[EXCEPTION] Expected range: ");
+        uart_hex(stack_bottom);
+        crate::uart_puts(" - ");
+        uart_hex(stack_top);
+        crate::uart_puts("\n[EXCEPTION] Observed SP:    ");
+        uart_hex(observed_sp);
+        crate::uart_puts("\n[EXCEPTION] Stack switch:   ");
+
+        if valid {
+            crate::uart_puts("PASSED\n");
+            unsafe {
+                core::ptr::write_volatile(core::ptr::addr_of_mut!((*state).stack_verified), true);
+            }
+        } else {
+            crate::uart_puts("FAILED\n");
+        }
+    }
+
+    valid
 }
 
 pub fn write_expect_permission_fault(address: u64, value: u64) -> bool {
@@ -106,6 +172,14 @@ pub fn execute_expect_permission_fault(address: u64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_exception_handler(esr: u64, elr: u64, far: u64, spsr: u64) -> bool {
     let state = current_state();
+
+    if !state.is_null() && !verify_exception_stack(state) {
+        crate::uart_puts("[EXCEPTION] FATAL: CPU-local exception stack is invalid\n");
+        loop {
+            unsafe { asm!("wfe", options(nomem, nostack)); }
+        }
+    }
+
     let exception_class = (esr >> 26) & 0x3F;
     let fault_status = esr & 0x3F;
     let is_write = esr & (1 << 6) != 0;

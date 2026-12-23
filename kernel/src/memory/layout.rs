@@ -24,6 +24,8 @@ unsafe extern "C" {
     static __kernel_stacks_end: u8;
     static __stack_bottom: u8;
     static __stack_top: u8;
+    static __exception_stacks_start: u8;
+    static __exception_stacks_end: u8;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -48,6 +50,8 @@ pub struct KernelLayout {
     pub kernel_stacks_end: u64,
     pub stack_bottom: u64,
     pub stack_top: u64,
+    pub exception_stacks_start: u64,
+    pub exception_stacks_end: u64,
 }
 
 pub fn current() -> KernelLayout {
@@ -73,6 +77,8 @@ pub fn current() -> KernelLayout {
             kernel_stacks_end: core::ptr::addr_of!(__kernel_stacks_end) as u64,
             stack_bottom: core::ptr::addr_of!(__stack_bottom) as u64,
             stack_top: core::ptr::addr_of!(__stack_top) as u64,
+            exception_stacks_start: core::ptr::addr_of!(__exception_stacks_start) as u64,
+            exception_stacks_end: core::ptr::addr_of!(__exception_stacks_end) as u64,
         }
     }
 }
@@ -109,12 +115,17 @@ pub fn validate(layout: &KernelLayout) -> bool {
         || layout.bootstrap_stacks_start >= layout.bootstrap_stacks_end
         || layout.bootstrap_stacks_end != layout.kernel_stacks_start
         || layout.kernel_stacks_start >= layout.kernel_stacks_end
-        || layout.kernel_stacks_end != layout.stacks_end
+        || layout.kernel_stacks_end != layout.exception_stacks_start
+        || layout.exception_stacks_start >= layout.exception_stacks_end
+        || layout.exception_stacks_end != layout.stacks_end
         || layout.stacks_end != layout.end
         || layout.stack_bottom != layout.kernel_stacks_start
         || layout.stack_bottom >= layout.stack_top
         || layout.stack_top > layout.kernel_stacks_end
         || layout.vectors_start < layout.text_start
         || layout.vectors_end > layout.text_end
-        || layout.vectors_start >= layout.vectors_end)
+        || layout.vectors_start >= layout.vectors_end
+        || layout.exception_stacks_start & page_mask != 0
+        || layout.exception_stacks_end & page_mask != 0
+    )
 }

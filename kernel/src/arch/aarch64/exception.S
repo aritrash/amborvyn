@@ -58,24 +58,47 @@ exception_vectors:
 .type exception_entry, %function
 
 exception_entry:
-    // Preserve all general-purpose registers.
-    sub sp, sp, #256
+    // Preserve scratch registers on the interrupted stack.
+    sub sp, sp, #32
     stp x0, x1, [sp, #0]
-    stp x2, x3, [sp, #16]
-    stp x4, x5, [sp, #32]
-    stp x6, x7, [sp, #48]
-    stp x8, x9, [sp, #64]
-    stp x10, x11, [sp, #80]
-    stp x12, x13, [sp, #96]
-    stp x14, x15, [sp, #112]
-    stp x16, x17, [sp, #128]
-    stp x18, x19, [sp, #144]
-    stp x20, x21, [sp, #160]
-    stp x22, x23, [sp, #176]
-    stp x24, x25, [sp, #192]
-    stp x26, x27, [sp, #208]
-    stp x28, x29, [sp, #224]
-    str x30, [sp, #240]
+    stp x16, x17, [sp, #16]
+
+    // Preserve the original stack-frame address.
+    mov x16, sp
+
+    // Retrieve the CPU-local exception-stack top through TPIDR_EL1.
+    mrs x17, tpidr_el1
+    cbz x17, 1f
+    ldr x17, [x17, #16]
+    cbnz x17, 2f
+
+    // If CPU-local state is unavailable, retain the interrupted stack.
+1:
+    add x17, x16, #32
+
+    // Switch to the exception stack.
+2:
+    mov sp, x17
+    sub sp, sp, #224
+
+    // Save all remaining interrupted general-purpose registers.
+    stp x2, x3, [sp, #0]
+    stp x4, x5, [sp, #16]
+    stp x6, x7, [sp, #32]
+    stp x8, x9, [sp, #48]
+    stp x10, x11, [sp, #64]
+    stp x12, x13, [sp, #80]
+    stp x14, x15, [sp, #96]
+    stp x18, x19, [sp, #112]
+    stp x20, x21, [sp, #128]
+    stp x22, x23, [sp, #144]
+    stp x24, x25, [sp, #160]
+    stp x26, x27, [sp, #176]
+    stp x28, x29, [sp, #192]
+    str x30, [sp, #208]
+
+    // Preserve the interrupted stack-frame address.
+    str x16, [sp, #216]
 
     // Capture architectural exception state.
     mrs x0, esr_el1
@@ -86,31 +109,36 @@ exception_entry:
     // Rust returns true only when it has safely handled the exception.
     bl rust_exception_handler
 
-    cbz x0, 1f
+    cbz x0, 3f
 
-    // Restore the interrupted context.
+    // Restore the interrupted general-purpose registers.
+    ldp x2, x3, [sp, #0]
+    ldp x4, x5, [sp, #16]
+    ldp x6, x7, [sp, #32]
+    ldp x8, x9, [sp, #48]
+    ldp x10, x11, [sp, #64]
+    ldp x12, x13, [sp, #80]
+    ldp x14, x15, [sp, #96]
+    ldp x18, x19, [sp, #112]
+    ldp x20, x21, [sp, #128]
+    ldp x22, x23, [sp, #144]
+    ldp x24, x25, [sp, #160]
+    ldp x26, x27, [sp, #176]
+    ldp x28, x29, [sp, #192]
+    ldr x30, [sp, #208]
+
+    // Return to the interrupted stack and restore the scratch registers.
+    ldr x16, [sp, #216]
+    mov sp, x16
     ldp x0, x1, [sp, #0]
-    ldp x2, x3, [sp, #16]
-    ldp x4, x5, [sp, #32]
-    ldp x6, x7, [sp, #48]
-    ldp x8, x9, [sp, #64]
-    ldp x10, x11, [sp, #80]
-    ldp x12, x13, [sp, #96]
-    ldp x14, x15, [sp, #112]
-    ldp x16, x17, [sp, #128]
-    ldp x18, x19, [sp, #144]
-    ldp x20, x21, [sp, #160]
-    ldp x22, x23, [sp, #176]
-    ldp x24, x25, [sp, #192]
-    ldp x26, x27, [sp, #208]
-    ldp x28, x29, [sp, #224]
-    ldr x30, [sp, #240]
-    add sp, sp, #256
+    ldp x16, x17, [sp, #16]
+    add sp, sp, #32
     eret
 
-1:
+3:
+    // Unhandled exceptions remain on the exception stack.
     wfe
-    b 1b
+    b 3b
 
 .size exception_entry, . - exception_entry
 
