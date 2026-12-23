@@ -5,6 +5,7 @@
 
 pub mod buddy;
 pub mod fdt;
+pub mod heap;
 pub mod layout;
 pub mod map;
 pub mod memblock;

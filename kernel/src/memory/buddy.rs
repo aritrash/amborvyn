@@ -166,3 +166,21 @@ pub unsafe fn free_pages() -> u64 {
     let allocator = unsafe { &*core::ptr::addr_of!(ALLOCATOR) };
     allocator.nr_free() as u64
 }
+
+/// Allocate a physically contiguous block of 2^order pages.
+///
+/// # Safety
+/// The buddy allocator must be initialized, and all allocator access must be serialized.
+pub unsafe fn allocate_pages(order: u8) -> Option<u64> {
+    let allocator = unsafe { &mut *core::ptr::addr_of_mut!(ALLOCATOR) };
+    allocator.alloc_pages(order).ok()
+}
+
+/// Free a physically contiguous block previously returned by allocate_pages.
+///
+/// # Safety
+/// The address and order must match a live allocation, and all allocator access must be serialized.
+pub unsafe fn free_pages_order(address: u64, order: u8) -> bool {
+    let allocator = unsafe { &mut *core::ptr::addr_of_mut!(ALLOCATOR) };
+    allocator.free_pages(address, order).is_ok()
+}

@@ -156,7 +156,9 @@ pub fn probe_device(device_id: u32) -> Option<VirtioMmioDevice> {
     crate::uart_puts("...\n");
 
     for slot in 0..VIRTIO_MMIO_SLOTS {
-        let Some(device) = read_device(slot) else { continue };
+        let Some(device) = read_device(slot) else {
+            continue;
+        };
 
         if device.version != VIRTIO_VERSION_LEGACY || device.device_id != device_id {
             continue;

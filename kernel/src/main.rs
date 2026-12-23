@@ -43,6 +43,8 @@ use core::arch::global_asm;
 use graphics::boot_screen::BootScreen;
 use graphics::splash;
 
+extern crate alloc;
+
 /*
  *   This is the path to the boot assembly code for the
  *   kernel. If you are drunk, high or a masochist, you can change
@@ -202,6 +204,22 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
         }
     }
 
+    // Initialize the global heap after the MMU is active and verified.
+    if !memory::heap::initialize() {
+        uart_puts("[KERNEL] Heap initialization failed. Halting.\n");
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+
+    // Verify dynamic allocation and deallocation.
+    if !memory::heap::self_test() {
+        uart_puts("[KERNEL] Heap self-test failed. Halting.\n");
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+
     // Kernel banner and status messages
     uart_puts("\n");
     uart_puts("====================================\n");
@@ -230,8 +248,12 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
      *   drivers for devices such as VirtIO, PCI, USB, etc.
      */
 
+    let mut _mounted_filesystem = None;
+
     // Initialize persistent storage independently of the GPU.
-    if let Some(block_device) = drivers::virtio::mmio::probe_device(drivers::virtio::mmio::VIRTIO_DEVICE_BLOCK) {
+    if let Some(block_device) =
+        drivers::virtio::mmio::probe_device(drivers::virtio::mmio::VIRTIO_DEVICE_BLOCK)
+    {
         uart_puts("[VIRTIO-BLK] Initializing block transport...\n");
 
         match block_device.initialize(0) {
@@ -242,7 +264,8 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                     Ok(queue) => {
                         uart_puts("[VIRTIO-BLK] Request queue initialized\n");
 
-                        match drivers::virtio::block::BlockDevice::initialize(&block_device, queue) {
+                        match drivers::virtio::block::BlockDevice::initialize(&block_device, queue)
+                        {
                             Ok(mut storage) => {
                                 let mut sector = [0u8; 512];
 
@@ -258,6 +281,48 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                         uart_puts("\n");
                                     }
                                     Err(_) => uart_puts("[VIRTIO-BLK] Sector read failed\n"),
+                                }
+
+                                uart_puts("[STORAGE] Creating disk reader...\n");
+
+                                match drivers::storage::reader::SectorReader::whole_disk(storage) {
+                                    Ok(disk) => {
+                                        uart_puts("[GPT] Reading partition table...\n");
+
+                                        match drivers::storage::partition::discover_data_partition(disk) {
+                                            Ok((partition, info)) => {
+                                                uart_puts("[GPT] Data partition found\n");
+                                                uart_puts("[GPT] Start LBA: ");
+                                                uart_put_hex(info.start_sector);
+                                                uart_puts("\n[GPT] Sector count: ");
+                                                uart_put_hex(info.sector_count);
+                                                uart_puts("\n");
+
+                                                uart_puts("[FAT] Mounting filesystem...\n");
+
+                                                match drivers::storage::filesystem::MountedFilesystem::mount(partition) {
+                                                    Ok(filesystem) => {
+                                                        uart_puts("[FAT] Filesystem mounted successfully\n");
+
+                                                        match filesystem.root_entry_count() {
+                                                            Ok(count) => {
+                                                                uart_puts("[FAT] Root directory entries: ");
+                                                                uart_put_hex(count as u64);
+                                                                uart_puts("\n");
+                                                            }
+                                                            Err(_) => uart_puts("[FAT] Root directory read failed\n"),
+                                                        }
+
+                                                        _mounted_filesystem = Some(filesystem);
+                                                        uart_puts("[STORAGE] Read-only mount retained\n");
+                                                    }
+                                                    Err(_) => uart_puts("[FAT] Mount failed\n"),
+                                                }
+                                            }
+                                            Err(_) => uart_puts("[GPT] Data partition discovery failed\n"),
+                                        }
+                                    }
+                                    Err(_) => uart_puts("[STORAGE] Disk reader initialization failed\n"),
                                 }
                             }
                             Err(_) => uart_puts("[VIRTIO-BLK] Block device initialization failed\n"),
@@ -452,7 +517,9 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                         uart_puts("[GPU] Control queue initialization failed: ");
 
                         match error {
-                            drivers::virtio::queue::QueueError::InvalidDescriptorCount => uart_puts("invalid descriptor count\n"),
+                            drivers::virtio::queue::QueueError::InvalidDescriptorCount => {
+                                uart_puts("invalid descriptor count\n")
+                            }
                             drivers::virtio::queue::QueueError::QueueUnavailable => {
                                 uart_puts("queue unavailable\n")
                             }

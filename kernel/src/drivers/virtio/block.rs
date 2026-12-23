@@ -3,7 +3,7 @@
  * Purpose: Implements synchronous sector reads from a legacy VirtIO block device.
  */
 
-use super::mmio::{VirtioMmioDevice, REG_CONFIG};
+use super::mmio::{REG_CONFIG, VirtioMmioDevice};
 use super::queue::{QueueDescriptor, VirtQueue};
 use core::mem::size_of;
 
@@ -20,7 +20,11 @@ struct BlockRequest {
     sector: u64,
 }
 
-static mut REQUEST: BlockRequest = BlockRequest { request_type: VIRTIO_BLK_T_IN, reserved: 0, sector: 0 };
+static mut REQUEST: BlockRequest = BlockRequest {
+    request_type: VIRTIO_BLK_T_IN,
+    reserved: 0,
+    sector: 0,
+};
 static mut DATA: [u8; VIRTIO_BLK_SECTOR_SIZE] = [0; VIRTIO_BLK_SECTOR_SIZE];
 static mut STATUS: u8 = 0xFF;
 
@@ -60,17 +64,24 @@ impl BlockDevice {
         })
     }
 
-    pub fn read_sector(&mut self, sector: u64, output: &mut [u8; VIRTIO_BLK_SECTOR_SIZE]) -> Result<(), BlockError> {
+    pub fn read_sector(
+        &mut self,
+        sector: u64,
+        output: &mut [u8; VIRTIO_BLK_SECTOR_SIZE],
+    ) -> Result<(), BlockError> {
         if sector >= self.capacity_sectors {
             return Err(BlockError::InvalidCapacity);
         }
 
         unsafe {
-            core::ptr::write_volatile(core::ptr::addr_of_mut!(REQUEST), BlockRequest {
-                request_type: VIRTIO_BLK_T_IN,
-                reserved: 0,
-                sector,
-            });
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(REQUEST),
+                BlockRequest {
+                    request_type: VIRTIO_BLK_T_IN,
+                    reserved: 0,
+                    sector,
+                },
+            );
             core::ptr::write_volatile(core::ptr::addr_of_mut!(STATUS), 0xFF);
         }
 
@@ -79,17 +90,31 @@ impl BlockDevice {
         let status_address = core::ptr::addr_of_mut!(STATUS) as usize;
 
         let descriptors = [
-            QueueDescriptor { address: request_address, length: size_of::<BlockRequest>() as u32, device_writable: false },
-            QueueDescriptor { address: data_address, length: VIRTIO_BLK_SECTOR_SIZE as u32, device_writable: true },
-            QueueDescriptor { address: status_address, length: 1, device_writable: true },
+            QueueDescriptor {
+                address: request_address,
+                length: size_of::<BlockRequest>() as u32,
+                device_writable: false,
+            },
+            QueueDescriptor {
+                address: data_address,
+                length: VIRTIO_BLK_SECTOR_SIZE as u32,
+                device_writable: true,
+            },
+            QueueDescriptor {
+                address: status_address,
+                length: 1,
+                device_writable: true,
+            },
         ];
 
-        self.queue.submit_chain(&descriptors).map_err(|_| BlockError::QueueFailure)?;
+        self.queue
+            .submit_chain(&descriptors)
+            .map_err(|_| BlockError::QueueFailure)?;
 
         let status = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(STATUS)) };
 
         match status {
-            VIRTIO_BLK_S_OK => {},
+            VIRTIO_BLK_S_OK => {}
             VIRTIO_BLK_S_IOERR => return Err(BlockError::DeviceIoError),
             VIRTIO_BLK_S_UNSUPP => return Err(BlockError::UnsupportedRequest),
             _ => return Err(BlockError::InvalidResponse),

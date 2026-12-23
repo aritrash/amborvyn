@@ -6,7 +6,7 @@
 
 use super::mmio::{
     REG_GUEST_PAGE_SIZE, REG_QUEUE_ALIGN, REG_QUEUE_NOTIFY, REG_QUEUE_NUM, REG_QUEUE_NUM_MAX,
-    REG_QUEUE_PFN, REG_QUEUE_SEL, VirtioMmioDevice, VIRTIO_DEVICE_BLOCK, VIRTIO_DEVICE_GPU,
+    REG_QUEUE_PFN, REG_QUEUE_SEL, VIRTIO_DEVICE_BLOCK, VIRTIO_DEVICE_GPU, VirtioMmioDevice,
 };
 
 const GUEST_PAGE_SIZE: usize = 4096;
@@ -22,8 +22,12 @@ struct QueueMemory {
     bytes: [u8; QUEUE_MEMORY_SIZE],
 }
 
-static mut GPU_QUEUE_MEMORY: QueueMemory = QueueMemory { bytes: [0; QUEUE_MEMORY_SIZE] };
-static mut BLOCK_QUEUE_MEMORY: QueueMemory = QueueMemory { bytes: [0; QUEUE_MEMORY_SIZE] };
+static mut GPU_QUEUE_MEMORY: QueueMemory = QueueMemory {
+    bytes: [0; QUEUE_MEMORY_SIZE],
+};
+static mut BLOCK_QUEUE_MEMORY: QueueMemory = QueueMemory {
+    bytes: [0; QUEUE_MEMORY_SIZE],
+};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -67,23 +71,43 @@ fn align_up(value: usize, alignment: usize) -> usize {
 }
 
 fn floor_power_of_two(value: u32) -> u32 {
-    if value == 0 { return 0; }
+    if value == 0 {
+        return 0;
+    }
     1 << (31 - value.leading_zeros())
 }
 
 fn write_barrier() {
-    unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("dsb sy", options(nostack, preserves_flags));
+    }
 }
 
 fn read_barrier() {
-    unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)); }
+    unsafe {
+        core::arch::asm!("dsb sy", options(nostack, preserves_flags));
+    }
 }
 
 impl VirtQueue {
-    pub fn submit(&mut self, request_address: usize, request_length: u32, response_address: usize, response_length: u32) -> Result<u32, QueueError> {
+    pub fn submit(
+        &mut self,
+        request_address: usize,
+        request_length: u32,
+        response_address: usize,
+        response_length: u32,
+    ) -> Result<u32, QueueError> {
         let descriptors = [
-            QueueDescriptor { address: request_address, length: request_length, device_writable: false },
-            QueueDescriptor { address: response_address, length: response_length, device_writable: true },
+            QueueDescriptor {
+                address: request_address,
+                length: request_length,
+                device_writable: false,
+            },
+            QueueDescriptor {
+                address: response_address,
+                length: response_length,
+                device_writable: true,
+            },
         ];
         self.submit_chain(&descriptors)
     }
@@ -94,13 +118,21 @@ impl VirtQueue {
         }
 
         let descriptor_table = self.base as *mut Descriptor;
-        let available_index = unsafe { core::ptr::read_volatile((self.base + self.available_offset + 2) as *const u16) };
+        let available_index = unsafe {
+            core::ptr::read_volatile((self.base + self.available_offset + 2) as *const u16)
+        };
         let available_slot = available_index % self.size;
 
         unsafe {
             for (index, descriptor) in descriptors.iter().enumerate() {
-                let mut flags = if descriptor.device_writable { DESC_WRITE } else { 0 };
-                if index + 1 < descriptors.len() { flags |= DESC_NEXT; }
+                let mut flags = if descriptor.device_writable {
+                    DESC_WRITE
+                } else {
+                    0
+                };
+                if index + 1 < descriptors.len() {
+                    flags |= DESC_NEXT;
+                }
 
                 core::ptr::write_volatile(
                     descriptor_table.add(index),
@@ -108,22 +140,32 @@ impl VirtQueue {
                         address: descriptor.address as u64,
                         length: descriptor.length,
                         flags,
-                        next: if index + 1 < descriptors.len() { (index + 1) as u16 } else { 0 },
+                        next: if index + 1 < descriptors.len() {
+                            (index + 1) as u16
+                        } else {
+                            0
+                        },
                     },
                 );
             }
 
-            let available_entry = (self.base + self.available_offset + 4 + available_slot as usize * 2) as *mut u16;
+            let available_entry =
+                (self.base + self.available_offset + 4 + available_slot as usize * 2) as *mut u16;
             core::ptr::write_volatile(available_entry, 0);
             write_barrier();
-            core::ptr::write_volatile((self.base + self.available_offset + 2) as *mut u16, available_index.wrapping_add(1));
+            core::ptr::write_volatile(
+                (self.base + self.available_offset + 2) as *mut u16,
+                available_index.wrapping_add(1),
+            );
         }
 
         write_barrier();
         self.device.write(REG_QUEUE_NOTIFY, self.index);
 
         for _ in 0..10_000_000 {
-            let used_index = unsafe { core::ptr::read_volatile((self.base + self.used_offset + 2) as *const u16) };
+            let used_index = unsafe {
+                core::ptr::read_volatile((self.base + self.used_offset + 2) as *const u16)
+            };
 
             if used_index != self.last_used_index {
                 read_barrier();
@@ -131,7 +173,8 @@ impl VirtQueue {
                 let used_slot = self.last_used_index % self.size;
                 let used_element = self.base + self.used_offset + 4 + used_slot as usize * 8;
                 let descriptor_id = unsafe { core::ptr::read_volatile(used_element as *const u32) };
-                let response_length = unsafe { core::ptr::read_volatile((used_element + 4) as *const u32) };
+                let response_length =
+                    unsafe { core::ptr::read_volatile((used_element + 4) as *const u32) };
 
                 if descriptor_id != 0 {
                     return Err(QueueError::InvalidUsedDescriptor);
@@ -191,7 +234,9 @@ pub fn initialize(device: &VirtioMmioDevice) -> Result<VirtQueue, QueueError> {
         return Err(QueueError::QueueMemoryOutOfRange);
     }
 
-    unsafe { core::ptr::write_bytes(base as *mut u8, 0, QUEUE_MEMORY_SIZE); }
+    unsafe {
+        core::ptr::write_bytes(base as *mut u8, 0, QUEUE_MEMORY_SIZE);
+    }
 
     crate::uart_puts("[VIRTIO] Queue maximum: ");
     crate::uart_put_hex(queue_max as u64);
@@ -211,7 +256,9 @@ pub fn initialize(device: &VirtioMmioDevice) -> Result<VirtQueue, QueueError> {
         return Err(QueueError::QueueUnavailable);
     }
 
-    device.mark_driver_ready().map_err(|_| QueueError::QueueUnavailable)?;
+    device
+        .mark_driver_ready()
+        .map_err(|_| QueueError::QueueUnavailable)?;
     crate::uart_puts("[VIRTIO] DRIVER_OK confirmed\n");
 
     Ok(VirtQueue {
