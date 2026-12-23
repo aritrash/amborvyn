@@ -359,7 +359,6 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                                                 uart_puts("[FAT] File read successfully: ");
                                                                 uart_put_dec(count as u64);
                                                                 uart_puts(" bytes\n");
-
                                                                 uart_puts("[FAT] File contents begin:\n");
 
                                                                 match core::str::from_utf8(&file_buffer[..count]) {
@@ -372,6 +371,51 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                                             Err(_) => uart_puts("[FAT] File read failed\n"),
                                                         }
 
+                                                        // Exercise the kernel-facing filesystem operations API.
+                                                        let filesystem_ref = &filesystem;
+
+                                                        uart_puts("[FSOPS] Listing root directory...\n");
+
+                                                        match drivers::storage::fsops::list(filesystem_ref, "/") {
+                                                            Ok(entries) => {
+                                                                for entry in entries.iter() {
+                                                                    uart_puts("  ");
+                                                                    uart_puts(&entry.name);
+                                                                    uart_puts(if entry.is_directory { " <DIR>\n" } else { " FILE\n" });
+                                                                }
+                                                            }
+                                                            Err(_) => uart_puts("[FSOPS] Directory listing failed\n"),
+                                                        }
+
+                                                        uart_puts("[FSOPS] Opening /SYSTEM/INFO.TXT...\n");
+
+                                                        match drivers::storage::fsops::open(filesystem_ref, "/SYSTEM/INFO.TXT") {
+                                                            Ok(handle) => {
+                                                                uart_puts("[FSOPS] File opened successfully\n");
+
+                                                                let mut buffer = [0u8; 256];
+
+                                                                match drivers::storage::fsops::read(filesystem_ref, &handle, &mut buffer) {
+                                                                    Ok(count) => {
+                                                                        uart_puts("[FSOPS] File read successfully: ");
+                                                                        uart_put_dec(count as u64);
+                                                                        uart_puts(" bytes\n");
+                                                                        uart_puts("[FSOPS] File contents:\n");
+
+                                                                        match core::str::from_utf8(&buffer[..count]) {
+                                                                            Ok(contents) => uart_puts(contents),
+                                                                            Err(_) => uart_puts("[FSOPS] Invalid UTF-8 content\n"),
+                                                                        }
+
+                                                                        uart_puts("\n");
+                                                                    }
+                                                                    Err(_) => uart_puts("[FSOPS] Read failed\n"),
+                                                                }
+                                                            }
+                                                            Err(_) => uart_puts("[FSOPS] Open failed\n"),
+                                                        }
+
+                                                        // Retain ownership of the mounted filesystem exactly once.
                                                         _mounted_filesystem = Some(filesystem);
                                                         uart_puts("[STORAGE] Read-only mount retained\n");
                                                     }

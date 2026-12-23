@@ -4,5 +4,6 @@
  */
 
 pub mod filesystem;
+pub mod fsops;
 pub mod partition;
 pub mod reader;
