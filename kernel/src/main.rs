@@ -110,6 +110,27 @@ pub(crate) fn uart_put_hex(value: u64) {
     }
 }
 
+pub(crate) fn uart_put_dec(mut value: u64) {
+    if value == 0 {
+        uart_putc(b'0');
+        return;
+    }
+
+    let mut digits = [0u8; 20];
+    let mut length = 0;
+
+    while value > 0 {
+        digits[length] = b'0' + (value % 10) as u8;
+        value /= 10;
+        length += 1;
+    }
+
+    while length > 0 {
+        length -= 1;
+        uart_putc(digits[length]);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_main(fdt_address: usize) -> ! {
     /*
@@ -304,13 +325,51 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
                                                     Ok(filesystem) => {
                                                         uart_puts("[FAT] Filesystem mounted successfully\n");
 
-                                                        match filesystem.root_entry_count() {
-                                                            Ok(count) => {
-                                                                uart_puts("[FAT] Root directory entries: ");
-                                                                uart_put_hex(count as u64);
-                                                                uart_puts("\n");
+                                                        // Enumerate the root directory.
+                                                        uart_puts("[FAT] Root directory:\n");
+
+                                                        match filesystem.list_root() {
+                                                            Ok(entries) => {
+                                                                for entry in &entries {
+                                                                    uart_puts("  ");
+                                                                    uart_puts(entry.name.as_str());
+                                                                    uart_puts("  ");
+
+                                                                    if entry.is_directory {
+                                                                        uart_puts("<DIR>\n");
+                                                                    } else {
+                                                                        uart_puts("FILE  ");
+                                                                        uart_put_dec(entry.size);
+                                                                        uart_puts(" bytes\n");
+                                                                    }
+                                                                }
+
+                                                                uart_puts("[FAT] Directory enumeration complete\n");
                                                             }
-                                                            Err(_) => uart_puts("[FAT] Root directory read failed\n"),
+                                                            Err(_) => uart_puts("[FAT] Directory enumeration failed\n"),
+                                                        }
+
+                                                        // Read README.TXT from the root directory.
+                                                        uart_puts("[FAT] Opening README.TXT...\n");
+
+                                                        let mut file_buffer = [0u8; 256];
+
+                                                        match filesystem.read_root_file("README.TXT", &mut file_buffer) {
+                                                            Ok(count) => {
+                                                                uart_puts("[FAT] File read successfully: ");
+                                                                uart_put_dec(count as u64);
+                                                                uart_puts(" bytes\n");
+
+                                                                uart_puts("[FAT] File contents begin:\n");
+
+                                                                match core::str::from_utf8(&file_buffer[..count]) {
+                                                                    Ok(contents) => uart_puts(contents),
+                                                                    Err(_) => uart_puts("[FAT] File contains invalid UTF-8\n"),
+                                                                }
+
+                                                                uart_puts("\n[FAT] File contents end\n");
+                                                            }
+                                                            Err(_) => uart_puts("[FAT] File read failed\n"),
                                                         }
 
                                                         _mounted_filesystem = Some(filesystem);
