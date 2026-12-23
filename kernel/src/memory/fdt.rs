@@ -10,6 +10,93 @@ pub struct FdtMemoryInfo {
     pub total_size: u64,
 }
 
+pub fn discover_cpus(fdt_address: usize) -> Option<usize> {
+    use crate::arch::aarch64::cpu;
+
+    crate::uart_puts("[CPU] Discovering processor topology...\n");
+
+    let header = fdt_address as *const u32;
+    let total_size = unsafe { core::ptr::read_volatile(header.add(1)) }.to_be() as usize;
+
+    if total_size < 40 {
+        crate::uart_puts("[CPU] ERROR: Invalid device tree size\n");
+        return None;
+    }
+
+    let data = unsafe { core::slice::from_raw_parts(fdt_address as *const u8, total_size) };
+
+    let tree = match Fdt::new(data) {
+        Ok(tree) => tree,
+        Err(_) => {
+            crate::uart_puts("[CPU] ERROR: FDT parser rejected the device tree\n");
+            return None;
+        }
+    };
+
+    cpu::reset_topology();
+
+    for entry in tree.cpus() {
+        let hardware_id = entry.ids().first() as u64;
+
+        let enabled = match entry.property("status").and_then(|property| property.as_str()) {
+            None | Some("okay") | Some("ok") => true,
+            Some("disabled") => false,
+            Some(_) => {
+                crate::uart_puts("[CPU] ERROR: Unrecognized CPU status property\n");
+                return None;
+            }
+        };
+
+        if !cpu::register_cpu(hardware_id, enabled) {
+            crate::uart_puts("[CPU] ERROR: Invalid, duplicate or excessive CPU topology\n");
+            return None;
+        }
+    }
+
+    let boot_mpidr = cpu::read_mpidr();
+    let boot_logical_id = match cpu::finalize_topology(boot_mpidr) {
+        Some(id) => id,
+        None => {
+            crate::uart_puts("[CPU] ERROR: Boot CPU could not be resolved in FDT topology\n");
+            return None;
+        }
+    };
+
+    crate::uart_puts("[CPU] Current MPIDR: ");
+    crate::uart_put_hex(cpu::affinity_id(boot_mpidr));
+    crate::uart_puts("\n[CPU] Current logical CPU: ");
+    crate::uart_put_hex(boot_logical_id as u64);
+    crate::uart_puts("\n");
+
+    for logical_id in 0..cpu::cpu_count() {
+        let entry = match cpu::get_cpu(logical_id) {
+            Some(entry) => entry,
+            None => {
+                crate::uart_puts("[CPU] ERROR: Failed to read CPU descriptor\n");
+                return None;
+            }
+        };
+
+        crate::uart_puts("[CPU] Hardware CPU ");
+        crate::uart_put_hex(entry.hardware_id);
+        crate::uart_puts(" | Logical CPU ");
+        crate::uart_put_hex(entry.logical_id as u64);
+        crate::uart_puts(" | Present: YES | Enabled: ");
+        crate::uart_puts(if entry.enabled { "YES" } else { "NO" });
+        crate::uart_puts(" | Online: ");
+        crate::uart_puts(if entry.online { "YES" } else { "NO" });
+        crate::uart_puts("\n");
+    }
+
+    crate::uart_puts("[CPU] Online processors: ");
+    crate::uart_put_hex(cpu::online_count() as u64);
+    crate::uart_puts("/");
+    crate::uart_put_hex(cpu::cpu_count() as u64);
+    crate::uart_puts("\n");
+
+    Some(boot_logical_id)
+}
+
 pub fn inspect(fdt_address: usize, memblock: &mut super::memblock::MemBlock) -> Option<u64> {
     crate::uart_puts("[FDT] Initializing Rust FDT parser...\n");
 

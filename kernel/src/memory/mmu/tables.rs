@@ -38,7 +38,7 @@ fn l3_index(address: u64) -> usize {
 
 fn kernel_page_permissions(address: u64, layout: &crate::memory::layout::KernelLayout) -> descriptors::PagePermissions {
     if address >= layout.text_start && address < layout.text_end {
-        descriptors::PagePermissions::KernelReadExecute
+        descriptors::PagePermissions::KernelReadOnlyExecute
     } else if address >= layout.rodata_start && address < layout.rodata_end {
         descriptors::PagePermissions::KernelReadOnly
     } else {

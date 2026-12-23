@@ -30,6 +30,7 @@ pub enum PagePermissions {
     KernelReadWrite,
     KernelReadOnly,
     KernelReadExecute,
+    KernelReadOnlyExecute,
     UserReadWrite,
     UserReadOnly,
 }
@@ -37,7 +38,7 @@ pub enum PagePermissions {
 const fn page_access_permissions(permissions: PagePermissions) -> u64 {
     match permissions {
         PagePermissions::KernelReadWrite | PagePermissions::KernelReadExecute => 0b00 << AP_SHIFT,
-        PagePermissions::KernelReadOnly => 0b10 << AP_SHIFT,
+        PagePermissions::KernelReadOnly | PagePermissions::KernelReadOnlyExecute => 0b10 << AP_SHIFT,
         PagePermissions::UserReadWrite => 0b01 << AP_SHIFT,
         PagePermissions::UserReadOnly => 0b11 << AP_SHIFT,
     }
@@ -45,7 +46,7 @@ const fn page_access_permissions(permissions: PagePermissions) -> u64 {
 
 const fn page_execute_permissions(permissions: PagePermissions) -> u64 {
     match permissions {
-        PagePermissions::KernelReadExecute => UXN,
+        PagePermissions::KernelReadExecute | PagePermissions::KernelReadOnlyExecute => UXN,
         _ => PXN | UXN,
     }
 }

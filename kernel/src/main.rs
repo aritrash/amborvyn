@@ -124,6 +124,15 @@ pub extern "C" fn rust_main(fdt_address: usize) -> ! {
     // Initialize the UART for serial output
     uart_init();
 
+    // Discover the processor topology before memory initialization.
+    let boot_cpu_id = match crate::memory::fdt::discover_cpus(fdt_address) {
+        Some(id) => id,
+        None => {
+            uart_puts("[KERNEL] CPU topology discovery failed. Halting.\n");
+            loop { core::hint::spin_loop(); }
+        }
+    };
+
     // CPU-local exception state initialization for the current CPU (CPU 0)
     if !crate::arch::aarch64::exception::initialize_current_cpu(0) {
         uart_puts("[KERNEL] CPU-local exception initialization failed.\n");

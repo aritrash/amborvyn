@@ -229,6 +229,9 @@ pub fn run() -> bool {
     let execute_never_passed = verify_execute_never(physical_1);
     passed &= execute_never_passed;
 
+    let text_protection_passed = verify_kernel_text_protection();
+    passed &= text_protection_passed;
+
     unsafe {
         buddy::free_page(physical_1);
         buddy::free_page(physical_2);
@@ -322,4 +325,23 @@ fn verify_execute_never(physical_address: u64) -> bool {
     report("Execute-never mapping removal", removal_passed);
 
     read_passed && fault_recovered && unmapped && removal_passed
+}
+
+fn verify_kernel_text_protection() -> bool {
+    let layout = crate::memory::layout::current();
+    let text_address = layout.text_start;
+
+    crate::uart_puts("\n[MMU] Testing kernel text write protection...\n");
+
+    let mapping_valid = super::translate_address(text_address) == Some(text_address);
+    report("Kernel text identity mapping", mapping_valid);
+
+    if !mapping_valid {
+        return false;
+    }
+
+    let fault_recovered = crate::arch::aarch64::exception::write_expect_permission_fault(text_address, 0xDEAD_BEEF_DEAD_BEEF);
+    report("Hardware kernel text write-protection fault", fault_recovered);
+
+    fault_recovered
 }

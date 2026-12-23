@@ -87,6 +87,7 @@ fi
 exec qemu-system-aarch64 \
     -machine virt \
     -cpu cortex-a72 \
+    -smp 4 \
     -m 1G \
     $GPU \
     $DISPLAY \
