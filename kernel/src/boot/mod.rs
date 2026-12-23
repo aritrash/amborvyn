@@ -4,3 +4,5 @@
  */
 
 pub mod progress;
+
+pub mod sequence;

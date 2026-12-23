@@ -9,3 +9,5 @@ pub mod framebuffer;
 pub mod primitives;
 pub mod splash;
 pub mod text;
+
+pub mod boot;

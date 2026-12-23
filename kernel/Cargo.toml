@@ -12,4 +12,4 @@ linked_list_allocator = { version = "=0.10.5", default-features = false }
 spin = { version = "=0.12.3", default-features = false, features = ["mutex", "spin_mutex"] }
 hadris-io = { version = "=2.5.0", default-features = false, features = ["sync"] }
 hadris-part = { version = "=2.5.0", default-features = false, features = ["alloc", "sync", "read"] }
-hadris-fat = { version = "=2.5.0", default-features = false, features = ["alloc", "sync", "read", "lfn"] }
+hadris-fat = { version = "=2.5.0", default-features = false, features = ["alloc", "sync", "read", "write", "lfn"] }
